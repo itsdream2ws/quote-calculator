@@ -8,7 +8,7 @@ It is all Python: **4 code files**, and nothing else to learn.
 
 | File | What's in it |
 |---|---|
-| `rules.py` | the business rules: totals, the checks before saving, quote numbers, price list rules, the supplier report |
+| `rules.py` | the business rules: totals, the checks before saving, quote numbers, price list rules, the supplier report (with pandas) |
 | `data.py` | saving: the database on this Mac (SQLite) and syncing with Supabase |
 | `pdf.py` | how the PDF looks |
 | `app.py` | the window: tabs, boxes, buttons, and what each click does |
@@ -28,11 +28,15 @@ It is all Python: **4 code files**, and nothing else to learn.
 3. **Start it.** Open the `python_app` folder and double-click **Start Quote Calculator.command**.
    - The first time, your Mac may say it "cannot verify the developer". Open **System Settings →
      Privacy & Security**, scroll down, click **Open Anyway**, and double-click the file again.
-   - A Terminal window opens. The first time it installs 3 small libraries (needs internet, about a minute).
+   - A Terminal window opens. The first time it installs the 4 libraries in `requirements.txt` (needs
+     internet; pandas is the biggest, about 20 MB with numpy, so allow a few minutes).
    - Then the app opens. Log in with your agent code (like `AG01`) and password. Logging in needs
      internet the first time.
 
 Keep the Terminal window open while you work: closing it closes the app.
+
+When you get a newer version whose `requirements.txt` has changed (for example when pandas was
+added), the start file installs the new libraries by itself the next time you double-click it.
 
 ---
 
@@ -99,6 +103,13 @@ Examples:
 Saved quotes are kept as one block of data (JSON) in the same shape as the website's (see
 `../DATA_FORMAT.md`). Keep the names of the saved fields the same, or the website won't read them.
 
+**pandas in one minute (the supplier report):** a pandas table is a `DataFrame`, with named
+columns and one row per line. `report_table()` in `rules.py` collects every line bought from a supplier
+into one. `report_lines()` keeps the travel dates you asked for (`between()`) and sorts them
+(`sort_values()`). `report_by_supplier()` adds up each supplier (`groupby("supplier")` then `sum()`),
+and `write_csv()` saves the file (`to_csv()`). Money is kept as whole cents (`int64`), never as
+decimals, so the totals are exact to the cent.
+
 **Tkinter in one minute:** `ttk.Label`, `ttk.Entry` and `ttk.Button` are things on screen.
 `.grid(row=, column=)` or `.pack()` puts them in the window. A `tk.StringVar()` holds what's typed in
 a box: `.get()` reads it and `.set()` changes it. `ttk.Treeview` is a table.
@@ -112,7 +123,8 @@ Open Terminal in the `python_app` folder (drag the folder onto the Terminal wind
 .venv/bin/python3 -m pip install pytest
 .venv/bin/python3 -m pytest test_app.py
 ```
-It should end with `passed` and no `failed`. The tests use a pretend Supabase, so they never touch
+It should end with `passed` and no `failed`. One test checks that the pandas supplier report
+gives exactly the same lines, totals and CSV file as the earlier plain Python version. The tests use a pretend Supabase, so they never touch
 your real data.
 
 ---

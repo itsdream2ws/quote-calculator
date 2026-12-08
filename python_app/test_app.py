@@ -247,3 +247,117 @@ def test_pdf(fake, tmp_path):
         path = tmp_path / pdf.file_name(q)
         pdf.quote_pdf(q, data.settings(), path)
         assert path.read_bytes()[:4] == b"%PDF"
+
+
+# =============================================================== supplier report: pandas vs the old code
+#
+# The supplier report was first written in plain Python, then rewritten with pandas.
+# The old version is copied here, unchanged, so this test can check that the pandas
+# version gives exactly the same lines, the same totals and the same CSV file.
+
+def old_report_lines(quotes, date_from, date_to):
+    out = []
+    for q in quotes:
+        days = [d for d in rules.days_of(q) if rules.is_date(d.get("date") or "")]
+        first_day = min((d["date"] for d in days), default=q.get("date", ""))
+        rows = []
+        for day in days:
+            for l in day["lines"]:
+                rows.append((day["date"], l["type"].capitalize(), l.get("code") or "", rules.line_label(l, q), l))
+        for h in q.get("hotels") or []:
+            rows.append((first_day, "Hotel", "", h.get("description") or "", h))
+        if q.get("quoteType") == "group":
+            rows += [(first_day, "Additional", "", a.get("description") or "", a)
+                     for a in q.get("additionalCharges") or [] if (a.get("supplier") or "").strip()]
+        for travel_date, kind, code, item, l in rows:
+            if not (date_from <= travel_date <= date_to):
+                continue
+            total = l.get("total", l.get("amount", 0))
+            qty = ((rules.whole(l.get("adults")) or 0) + (rules.whole(l.get("children")) or 0) if rules.per_person(l)
+                   else (rules.whole(l.get("qty")) or 1))
+            out.append({"supplier": (l.get("supplier") or "").strip() or "(No supplier set)", "type": kind,
+                        "travelDate": travel_date, "quoteNumber": q.get("quoteNumber", ""), "client": q.get("clientName", ""),
+                        "code": code, "item": item, "qty": qty, "cents": round(rules.num0(total) * 100)})
+    out.sort(key=lambda r: (r["supplier"].lower(), r["travelDate"], r["quoteNumber"]))
+    return out
+
+
+def old_report_by_supplier(lines):
+    sums = {}
+    for r in lines:
+        sums[r["supplier"]] = sums.get(r["supplier"], 0) + r["cents"]
+    return sums
+
+
+def old_write_csv(lines, path):
+    import csv
+    with open(path, "w", newline="", encoding="utf-8-sig") as f:
+        w = csv.writer(f)
+        w.writerow(["Supplier", "Type", "Travel date", "Quote no", "Client", "Code", "Item", "Qty", "Total"])
+        for r in lines:
+            cells = [r["supplier"], r["type"], r["travelDate"], r["quoteNumber"], r["client"], r["code"], r["item"],
+                     r["qty"], f"{r['cents'] / 100:.2f}"]
+            w.writerow(["'" + c if isinstance(c, str) and c[:1] in "=+-@" else c for c in cells])
+
+
+def tricky_quotes():
+    """Saved quotes with the awkward cases: suppliers that differ only in capitals, dates on the
+    edges of the month, amounts like 0.1 + 0.2, text with commas, quotes and formulas, a group
+    quote, a hotel with no supplier, and a very old quote with no days."""
+    def ticket(code, supplier, adults, children, a_price, c_price):
+        return {"type": "ticket", "code": code, "name": f"Ticket {code}, \"special\"", "supplier": supplier,
+                "adults": adults, "children": children, "adultPrice": a_price, "childPrice": c_price,
+                "total": rules.round2(adults * a_price + children * c_price)}
+
+    def transport(supplier, qty, price, description="Transfer"):
+        return {"type": "transport", "code": "APU", "description": description, "supplier": supplier,
+                "qty": qty, "unitPrice": price, "total": rules.round2(qty * price)}
+
+    return [
+        {"quoteNumber": "Q-20261201-AG01-002", "clientName": "=Tan, family", "adults": 2, "children": 1, "date": "2026-11-20",
+         "days": [{"date": "2026-11-30", "lines": [ticket("CT01", "City Tours Co", 2, 1, 14, 10)]},     # before the month
+                  {"date": "2026-12-01", "lines": [ticket("CT01", "city tours co", 2, 1, 0.1, 0.2),     # first day
+                                                   transport("Metro", 3, 33.33)]},
+                  {"date": "2026-12-31", "lines": [transport(" Metro ", 1, 45.5, "+Late pickup")]}],   # last day
+         "hotels": [{"description": "Grand Central", "supplier": "", "amount": 500.05}]},
+        {"quoteNumber": "Q-20261201-AG01-001", "clientName": "Lim 林", "adults": 4, "children": 0, "date": "2026-11-21",
+         "days": [{"date": "2026-12-01", "lines": [ticket("ZOO", "City Tours Co", 4, 0, 47.99, 0),
+                                                   {"type": "meal", "meal": "Lunch", "description": "-set A", "supplier": "Kopitiam",
+                                                    "adults": 4, "children": 0, "adultPrice": 12.35, "childPrice": 0, "total": 49.4},
+                                                   {"type": "guide", "code": "G1", "description": "@guide", "supplier": "Ben",
+                                                    "qty": 1, "unitPrice": 150, "total": 150}]},
+                  {"date": "2027-01-01", "lines": [transport("Metro", 2, 45)]}],                        # after the month
+         "hotels": [], "quoteType": "group",
+         "additionalCharges": [{"description": "Boat", "supplier": "Sea Co", "amount": 99.99},
+                               {"description": "Tips", "supplier": "", "amount": 20}]},                # no supplier: left out
+        {"quoteNumber": "Q-OLD-1", "clientName": "Old quote", "adults": 1, "children": 0, "date": "2026-12-10",
+         "tickets": [{"code": "CT01", "name": "City tour", "supplier": "City Tours Co", "adults": 1, "children": 0,
+                      "adultPrice": 14, "childPrice": 10, "total": 14, "travelDate": "2026-12-15"}],
+         "transport": [{"code": "APU", "description": "Pickup", "supplier": "Metro", "qty": 1, "unitPrice": 45,
+                        "total": 45, "date": "2026-12-15"}]},
+    ]
+
+
+@pytest.mark.parametrize("date_from,date_to", [("2026-12-01", "2026-12-31"), ("2026-11-01", "2027-01-31"),
+                                               ("2026-12-02", "2026-12-30"), ("2030-01-01", "2030-01-31")])
+def test_pandas_report_matches_the_old_report(tmp_path, date_from, date_to):
+    quotes = tricky_quotes()
+    lines = rules.report_lines(quotes, date_from, date_to)
+    assert lines == old_report_lines(quotes, date_from, date_to)
+    sums = rules.report_by_supplier(lines)
+    assert sums == old_report_by_supplier(lines)
+    assert list(sums) == list(old_report_by_supplier(lines))          # same order of suppliers too
+    assert all(type(c) is int for c in sums.values())                 # whole cents, never floats
+    assert all(type(r["cents"]) is int and type(r["qty"]) is int for r in lines)
+    rules.write_csv(lines, tmp_path / "new.csv")
+    old_write_csv(lines, tmp_path / "old.csv")
+    assert (tmp_path / "new.csv").read_bytes() == (tmp_path / "old.csv").read_bytes()   # byte for byte
+
+
+def test_pandas_report_month_totals():
+    lines = rules.report_lines(tricky_quotes(), "2026-12-01", "2026-12-31")
+    # Worked out by hand: 0.1*2 + 0.2*1 = 0.40, 47.99*4 = 191.96, 33.33*3 = 99.99 ...
+    # The hotel is not here: hotels use the trip's first day, 2026-11-30, which is in November.
+    assert rules.report_by_supplier(lines) == {
+        "Ben": 15000, "City Tours Co": 19196 + 1400, "city tours co": 40, "Kopitiam": 4940,
+        "Metro": 9999 + 4550 + 4500, "Sea Co": 9999}

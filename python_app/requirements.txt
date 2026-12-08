@@ -2,3 +2,4 @@
 requests>=2.31,<3    # talking to Supabase over the internet
 fpdf2>=2.8,<3        # drawing the PDF
 tzdata               # time zones ("today" in Singapore)
+pandas>=2.2,<4       # tables of data: the supplier report (also installs numpy)

@@ -24,12 +24,13 @@ The data is plain Python dicts and lists, in exactly the same shape the website 
     {type: "guide",     code, description, supplier, qty, unitPrice}
 """
 import copy
-import csv
 import re
 import uuid
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal, ROUND_HALF_UP
 from zoneinfo import ZoneInfo
+
+import pandas as pd   # tables of data (used by the supplier report)
 
 TIMEZONE = "Asia/Singapore"          # "today" on quotes and price checks
 MEALS = ["Breakfast", "Lunch", "Dinner"]
@@ -419,53 +420,89 @@ def line_label(line, quote):
 
 
 # =============================================================== supplier report
+#
+# The report uses pandas, a library for working with tables of data. A pandas table is called a
+# DataFrame: it has named columns (like "supplier" or "cents") and one row per line bought.
+# Python first collects the lines into a plain list of dicts (that part is easier in plain Python,
+# because each quote is nested: days -> lines). pandas then does the table work: keep the right
+# travel dates, sort, add up per supplier, and write the CSV file.
+#
+# Money stays exact: every amount is a whole number of cents (an integer, never a float), so
+# adding up hundreds of lines can never drift by a cent.
 
-def report_lines(quotes, date_from, date_to):
-    """Every line bought from a supplier with a travel date from date_from to date_to.
+REPORT_COLUMNS = ["supplier", "type", "travelDate", "quoteNumber", "client", "code", "item", "qty", "cents"]
+
+
+def report_table(quotes):
+    """Every line bought from a supplier, in every quote, as a pandas DataFrame (one row per line).
 
     Supplier invoices go by travel date, so each line uses its day's date. Hotels and group
-    charges have no date, so they use the first day of the trip. Totals are in cents, so
-    adding up hundreds of lines never drifts by a cent."""
-    out = []
+    charges have no date, so they use the first day of the trip."""
+    rows = []
     for q in quotes:
         days = [d for d in days_of(q) if is_date(d.get("date") or "")]
         first_day = min((d["date"] for d in days), default=q.get("date", ""))
-        rows = []
+        found = []   # (travel date, type, code, item, the line itself)
         for day in days:
             for l in day["lines"]:
-                rows.append((day["date"], l["type"].capitalize(), l.get("code") or "", line_label(l, q), l))
+                found.append((day["date"], l["type"].capitalize(), l.get("code") or "", line_label(l, q), l))
         for h in q.get("hotels") or []:
-            rows.append((first_day, "Hotel", "", h.get("description") or "", h))
+            found.append((first_day, "Hotel", "", h.get("description") or "", h))
         if q.get("quoteType") == "group":   # group charges count only when they have a supplier
-            rows += [(first_day, "Additional", "", a.get("description") or "", a)
-                     for a in q.get("additionalCharges") or [] if (a.get("supplier") or "").strip()]
-        for travel_date, kind, code, item, l in rows:
-            if not (date_from <= travel_date <= date_to):
-                continue
+            found += [(first_day, "Additional", "", a.get("description") or "", a)
+                      for a in q.get("additionalCharges") or [] if (a.get("supplier") or "").strip()]
+        for travel_date, kind, code, item, l in found:
             total = l.get("total", l.get("amount", 0))
             qty = (whole(l.get("adults")) or 0) + (whole(l.get("children")) or 0) if per_person(l) else (whole(l.get("qty")) or 1)
-            out.append({"supplier": (l.get("supplier") or "").strip() or "(No supplier set)", "type": kind,
-                        "travelDate": travel_date, "quoteNumber": q.get("quoteNumber", ""), "client": q.get("clientName", ""),
-                        "code": code, "item": item, "qty": qty, "cents": round(num0(total) * 100)})
-    out.sort(key=lambda r: (r["supplier"].lower(), r["travelDate"], r["quoteNumber"]))
-    return out
+            rows.append({"supplier": (l.get("supplier") or "").strip() or "(No supplier set)", "type": kind,
+                         "travelDate": travel_date, "quoteNumber": q.get("quoteNumber") or "", "client": q.get("clientName") or "",
+                         "code": code, "item": item, "qty": qty,
+                         "cents": round(num0(total) * 100)})   # e.g. 12.50 dollars -> 1250 cents
+    # (Above, `or ""` turns a missing name into empty text: pandas would show None as "nan".)
+    # columns=... keeps the column names even when there are no rows at all.
+    table = pd.DataFrame(rows, columns=REPORT_COLUMNS)
+    return table.astype({"qty": "int64", "cents": "int64"})   # whole numbers, never floats
+
+
+def report_lines(quotes, date_from, date_to):
+    """The report: every line with a travel date from date_from to date_to (both included),
+    sorted by supplier (A to Z, ignoring capitals), then travel date, then quote number.
+    Returns a list of dicts, one per line, which the screen and write_csv() use."""
+    table = report_table(quotes)
+    # Dates are text like "2026-12-01", and text in this shape sorts in date order,
+    # so between() picks the right dates.  inclusive="both" keeps both end dates.
+    table = table[table["travelDate"].between(date_from, date_to, inclusive="both")]
+    # A helper column to sort suppliers ignoring capitals ("abc" next to "ABC"); dropped after.
+    table = table.assign(sort_name=table["supplier"].str.lower())
+    table = table.sort_values(["sort_name", "travelDate", "quoteNumber"], kind="stable").drop(columns="sort_name")
+    lines = table.to_dict("records")
+    # to_dict gives plain Python values, but make the whole numbers plain ints to be safe.
+    for r in lines:
+        r["qty"], r["cents"] = int(r["qty"]), int(r["cents"])
+    return lines
 
 
 def report_by_supplier(lines):
-    """{supplier: total in cents}, in the same order as the lines."""
-    sums = {}
-    for r in lines:
-        sums[r["supplier"]] = sums.get(r["supplier"], 0) + r["cents"]
-    return sums
+    """{supplier: total in cents}, in the same order as the lines.
+    groupby() puts the rows into one group per supplier and sum() adds up each group's cents.
+    sort=False keeps the suppliers in the order they first appear (the report's order)."""
+    table = pd.DataFrame(lines, columns=REPORT_COLUMNS).astype({"cents": "int64"})
+    sums = table.groupby("supplier", sort=False)["cents"].sum()
+    return {supplier: int(cents) for supplier, cents in sums.items()}
 
 
 def write_csv(lines, path):
     """Save the report as a CSV file that opens in Excel or Numbers."""
-    with open(path, "w", newline="", encoding="utf-8-sig") as f:   # utf-8-sig: Excel reads it as UTF-8
-        w = csv.writer(f)
-        w.writerow(["Supplier", "Type", "Travel date", "Quote no", "Client", "Code", "Item", "Qty", "Total"])
-        for r in lines:
-            cells = [r["supplier"], r["type"], r["travelDate"], r["quoteNumber"], r["client"], r["code"], r["item"],
-                     r["qty"], f"{r['cents'] / 100:.2f}"]
-            # Text starting with = + - @ could run as a formula in a spreadsheet: put ' in front.
-            w.writerow(["'" + c if isinstance(c, str) and c[:1] in "=+-@" else c for c in cells])
+    table = pd.DataFrame(lines, columns=REPORT_COLUMNS)
+
+    def safe(cell):
+        # Text starting with = + - @ could run as a formula in a spreadsheet: put ' in front.
+        return "'" + cell if isinstance(cell, str) and cell[:1] in "=+-@" else cell
+
+    for col in ["supplier", "type", "travelDate", "quoteNumber", "client", "code", "item"]:
+        table[col] = table[col].map(safe)
+    # Cents -> dollars as text with 2 decimals (1250 -> "12.50"). No thousands commas, so Excel reads it as a number.
+    table["cents"] = table["cents"].map(lambda c: f"{c / 100:.2f}")
+    table.columns = ["Supplier", "Type", "Travel date", "Quote no", "Client", "Code", "Item", "Qty", "Total"]
+    # utf-8-sig: Excel reads it as UTF-8.  "\r\n" line ends, the usual ones for CSV files.
+    table.to_csv(path, index=False, encoding="utf-8-sig", lineterminator="\r\n")
