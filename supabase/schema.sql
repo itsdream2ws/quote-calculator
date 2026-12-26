@@ -2,8 +2,8 @@
 -- Already applied to the live project. Kept here so the database can be rebuilt
 -- from scratch: paste into Supabase > SQL Editor > New query > Run.
 
--- Who may use the app: any signed-in, non-anonymous user. Public sign-ups are
--- switched off in Supabase, so the only accounts are the ones the owner adds.
+-- Who may use the app: signed-in logins ending in @agents.local, which only the owner can add
+-- as long as public sign-ups are switched off in Supabase. Keep them switched off.
 create or replace function public.is_staff()
 returns boolean
 language sql stable
@@ -11,6 +11,7 @@ set search_path = ''
 as $$
   select auth.uid() is not null
      and coalesce((auth.jwt() ->> 'is_anonymous')::boolean, false) = false
+     and lower(coalesce(auth.jwt() ->> 'email', '')) like '%@agents.local'
 $$;
 
 create or replace function public.touch_updated_at()

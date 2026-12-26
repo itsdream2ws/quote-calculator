@@ -8,6 +8,8 @@ Everything is saved online in Supabase, so every agent in the company sees the s
 
 **Mac app (Python, works offline):** the [`python_app`](python_app/) folder has a simpler first version of the app, written only in Python (4 code files). It runs on your own Mac without internet and syncs with the same database. See [python_app/GUIDE.md](python_app/GUIDE.md) to set it up and change it.
 
+**Invoice app (rupees, with Razorpay):** https://itsdream2ws.github.io/quote-calculator/invoice/ makes invoices, takes payment online and keeps the history. It works on Android, iPhone and laptops, and can be added to the home screen. See "Invoice app" below.
+
 ---
 
 ## Part 1: One-time setup (do this once)
@@ -92,6 +94,32 @@ You can also look at the data in Supabase: **Table Editor** shows `quotes`, `inv
 
 ---
 
+## Invoice app
+
+- **Log in** with the one shared username and password. Change the password under Settings.
+- **New invoice:** client, items, discount, save. The page shows what the client would pay, and what you receive, for each way of paying.
+- **Share** the payment link, send it on WhatsApp, or download a PDF or PNG. The client picks how to pay, sees the exact total, and pays on Razorpay's page.
+- **History** lists every saved invoice as Unpaid, Paid or Cancelled. Invoices are never deleted, and a paid invoice can't be changed.
+- **GST** is only charged once a GSTIN is saved in Settings.
+
+### The payment fee
+Razorpay keeps a percentage of each payment plus 18% GST on that percentage. The app works out the total so you still receive the invoice amount: `total = invoice / (1 - fee x 1.18)`.
+
+The fee is **never added for UPI or debit cards**, because Indian rules don't allow merchants to pass it on (Finance Ministry UPI MDR FAQ, September 2026, question 34; RBI circular RBI/2017-18/105, paragraph 6). The database refuses it too. If someone pays a fee-included link with UPI or a debit card, the invoice says how much to give back.
+
+### Connecting Razorpay
+Add these under Supabase > **Edge Functions** > **Secrets**. Never put them in this repository or in a chat.
+
+| Name | Where it comes from |
+|---|---|
+| `RAZORPAY_KEY_ID` | Razorpay Dashboard > Account & Settings > Websites & API keys |
+| `RAZORPAY_KEY_SECRET` | Shown once, when the key is generated |
+| `RAZORPAY_WEBHOOK_SECRET` | A long password you make up and also type into the Razorpay webhook |
+
+Webhook address: `https://lhbxixvazowgiquiexzt.supabase.co/functions/v1/invoice-pay`, event `payment_link.paid`. Use test keys (`rzp_test_`) first; the app shows "test mode" until live keys are added.
+
+---
+
 ## For developers
 
 Plain HTML, CSS and JavaScript with no build step and no server.
@@ -103,6 +131,9 @@ Plain HTML, CSS and JavaScript with no build step and no server.
 | `invoice.js` | Proforma invoice page (letterhead, lines, totals, saved invoices, PDF/PNG) |
 | `mobile.js` | Labels table cells so lists show as cards on phones |
 | `cloud.js` | Login screen and all reading and writing to Supabase |
+| `invoice/` | Invoice app (`index.html`, `app.js`, `document.js`) and the client's payment page (`pay.html`, `pay.js`) |
+| `supabase/functions/invoice-pay/` | Payment server: `fees.js` (fee sums, also used by the pages), `handler.js` (rules), `index.ts` (Supabase and Razorpay) |
+| `supabase/invoice-payments.sql` | Tables for payments and fees. Run after `schema.sql` (already applied) |
 | `config.js` | Supabase project URL, publishable key and the agent email domain |
 | `supabase/schema.sql` | Tables, row level security and the `supplier_lines` view (already applied to the live project) |
 | `build.py` | Makes the two single-file pages |
@@ -111,6 +142,6 @@ Plain HTML, CSS and JavaScript with no build step and no server.
 - Hosting: GitHub Pages serves the repository root from `main` (`.nojekyll` turns off Jekyll processing). Login is email + password only, with no email links or redirects, so Supabase's Site URL setting doesn't matter.
 - Run locally: open `index.html` directly, or serve the folder with any static server.
 - Single files: `python3 build.py . dist` writes `dist/Quote Calculator.html` and `dist/Supplier Report.html` with everything inlined.
-- Tests: `node tests/test-report.js`.
-- The publishable key in `config.js` is meant to be public. Security comes from row level security: every table only allows signed-in, non-anonymous users, and logged-out visitors have no table access at all. Public sign-ups must stay switched off in Supabase.
+- Tests: `node tests/test-report.js` and `node tests/test-invoice-pay.mjs`.
+- The publishable key in `config.js` is meant to be public. Security comes from row level security: every table only allows signed-in users whose login ends in `@agents.local`, and logged-out visitors have no table access at all. Public sign-ups must stay switched off in Supabase.
 - Data shapes: see `DATA_FORMAT.md`.
