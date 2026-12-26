@@ -6,6 +6,9 @@ export const toPaise = (rupees) => Math.round(Number(rupees) * 100);
 // What Razorpay keeps out of every rupee paid: its fee plus GST on that fee. 2% + 18% GST = 2.36%.
 export const costRate = (m) => (Number(m.fee_percent) / 100) * (1 + Number(m.gst_percent) / 100);
 
+// Indian rules don't allow the fee to be passed on for UPI or debit cards (the database refuses it too).
+export const NO_FEE = ['upi', 'debit', 'intl_debit', 'emi_debit'];
+
 // What the client pays with this method, and what reaches the business.
 // Razorpay takes its percentage from the whole payment, including the added fee, so adding
 // a plain 2.36% would leave you slightly short. Dividing by (1 - rate) covers it exactly.

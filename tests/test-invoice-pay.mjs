@@ -1,7 +1,8 @@
 // Run: node tests/test-invoice-pay.mjs   (fees and payment rules, with a pretend Razorpay)
 import assert from 'node:assert';
 import { createHmac } from 'node:crypto';
-import { quote, addedPercent } from '../supabase/functions/invoice-pay/fees.js';
+import { quote, addedPercent, NO_FEE } from '../supabase/functions/invoice-pay/fees.js';
+import { readFileSync } from 'node:fs';
 import { createHandler } from '../supabase/functions/invoice-pay/handler.js';
 
 const M = [['upi', 2, false], ['debit', 2, false], ['credit', 2, true], ['intl_credit', 3, true]]
@@ -44,6 +45,14 @@ function world(over = {}) {
   return w;
 }
 
+// Every option in the database can be paid, and the no-fee list matches the database rule.
+const sql = readFileSync(new URL('../supabase/invoice-payments.sql', import.meta.url), 'utf8');
+const seeded = [...sql.matchAll(/^  \('(\w+)',.*?,\s+([\d.]+),\s+(true|false),\s+(true|false),\s+\d+\)/gm)];
+assert.strictEqual(seeded.length, 12);
+assert.deepStrictEqual(sql.match(/id in \((.*?)\)/)[1].replace(/'/g, '').split(', '), NO_FEE);
+M.splice(0, M.length, ...seeded.map(([, id, fee, pass]) => ({ id, label: id, hint: '', fee_percent: +fee, gst_percent: 18, pass_on: pass === 'true', enabled: true })));
+for (const m of M) { const x = world(); assert((await x.do('pay', { method: m.id })).url, m.id); if (NO_FEE.includes(m.id)) assert.strictEqual(x.calls[0][1].amount, 1000000); }
+
 // The server works out the amount; an amount sent by the browser is ignored.
 let w = world();
 let r = await w.do('pay', { method: 'credit', amount: 1, total: 1 });
@@ -76,6 +85,10 @@ assert.strictEqual(w.rows.length, 1); assert.strictEqual(w.rows[0].status, 'paid
 
 // A debit card used on a credit link: the fee is flagged to give back.
 w = world(); await w.do('pay', { method: 'credit' }); w.payLink('plink_2', { method: 'card', card: { type: 'debit' }, international: false });
+await w.do('info'); assert.strictEqual(w.rows[0].refund_due_paise, 24170);
+
+// Same for a debit card used on an EMI link.
+w = world(); await w.do('pay', { method: 'credit' }); w.payLink('plink_2', { method: 'emi', card: { type: 'debit' } });
 await w.do('info'); assert.strictEqual(w.rows[0].refund_due_paise, 24170);
 
 // Webhook: only a correct signature is accepted; repeats do nothing.

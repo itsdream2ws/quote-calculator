@@ -19,15 +19,22 @@ create table public.payment_methods (
   sort        smallint not null,
   -- India: merchants may not pass the charge on for UPI (Finance Ministry MDR FAQ, Q34, Sept 2026)
   -- or for debit cards (RBI/2017-18/105, para 6). Kept here so no screen can switch it on by mistake.
-  constraint no_fee_on_upi_or_debit check (not (pass_on and id in ('upi', 'debit')))
+  constraint no_fee_on_upi_or_debit check (not (pass_on and id in ('upi', 'debit', 'intl_debit', 'emi_debit')))
 );
-insert into public.payment_methods (id, label, hint, fee_percent, pass_on, sort) values
-  ('upi',         'UPI',                       'GPay, PhonePe, Paytm and other UPI apps', 2, false, 1),
-  ('debit',       'Debit card',                'Any debit card, Indian or international',  2, false, 2),
-  ('credit',      'Credit card (Indian)',      'Issued by a bank in India',                2, true,  3),
-  ('intl_credit', 'Credit card (international)', 'Issued by a bank outside India',         3, true,  4),
-  ('netbanking',  'Net banking',               'Pay from your Indian bank account',        2, true,  5),
-  ('wallet',      'Wallet',                    'Mobile wallets shown by Razorpay',         2, true,  6);
+-- EMI and Pay Later start switched off, because Razorpay may have to turn them on for the account first.
+insert into public.payment_methods (id, label, hint, fee_percent, pass_on, enabled, sort) values
+  ('upi',          'UPI',                         'GPay, PhonePe, Paytm and other UPI apps',        2,    false, true,  1),
+  ('debit',        'Debit card (Indian)',         'Issued by a bank in India',                      2,    false, true,  2),
+  ('intl_debit',   'Debit card (international)',  'Issued by a bank outside India',                 3,    false, true,  3),
+  ('credit',       'Credit card (Indian)',        'Personal Visa, Mastercard, RuPay, Amex, Diners', 2,    true,  true,  4),
+  ('corp_credit',  'Business credit card (Indian)', 'Company or corporate card',                    2.15, true,  true,  5),
+  ('intl_credit',  'Credit card (international)', 'Issued by a bank outside India',                 3,    true,  true,  6),
+  ('netbanking',   'Net banking',                 'Pay from your Indian bank account',              2,    true,  true,  7),
+  ('wallet',       'Wallet',                      'Mobile wallets shown by Razorpay',               2,    true,  true,  8),
+  ('emi_credit',   'Credit card EMI',             'Pay your bank monthly',                          2,    true,  false, 9),
+  ('emi_debit',    'Debit card EMI',              'Pay your bank monthly',                          2,    false, false, 10),
+  ('cardless_emi', 'Cardless EMI',                'Pay monthly without a card',                     2,    true,  false, 11),
+  ('paylater',     'Pay Later',                   'Buy now, pay later',                             2,    true,  false, 12);
 
 -- One row per Razorpay payment link. All money is in paise (1 rupee = 100 paise).
 create table public.invoice_payments (

@@ -110,6 +110,8 @@ The fee is **never added for UPI or debit cards**, because Indian rules don't al
 ### Connecting Razorpay
 Add these under Supabase > **Edge Functions** > **Secrets**. Never put them in this repository or in a chat.
 
+EMI, cardless EMI and Pay Later start switched off in the app's Settings, because Razorpay may need to enable them for your account. Tick "Offer to clients" once they are on.
+
 | Name | Where it comes from |
 |---|---|
 | `RAZORPAY_KEY_ID` | Razorpay Dashboard > Account & Settings > Websites & API keys |

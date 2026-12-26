@@ -13,10 +13,16 @@ export class UserError extends Error {
 const INSTRUMENT = {
   upi: { method: 'upi' },
   debit: { method: 'card', types: ['debit'] },
+  intl_debit: { method: 'card', types: ['debit'] },
   credit: { method: 'card', types: ['credit'] },
+  corp_credit: { method: 'card', types: ['credit'] },
   intl_credit: { method: 'card', types: ['credit'] },
   netbanking: { method: 'netbanking' },
-  wallet: { method: 'wallet' }
+  wallet: { method: 'wallet' },
+  emi_credit: { method: 'emi', types: ['credit'] },
+  emi_debit: { method: 'emi', types: ['debit'] },
+  cardless_emi: { method: 'cardless_emi' },
+  paylater: { method: 'paylater' }
 };
 
 export function createHandler({ db, rzp, isStaff, webhookSecret, payPage, now = () => Date.now(), log = console.error }) {
@@ -33,7 +39,7 @@ export function createHandler({ db, rzp, isStaff, webhookSecret, payPage, now = 
       const pay = paidId ? await rzp.get('/payments/' + paidId) : {};
       const card = pay.card || {};
       // Safety net: UPI and debit card payers must not be charged the fee.
-      const noFeeAllowed = pay.method === 'upi' || (pay.method === 'card' && card.type === 'debit');
+      const noFeeAllowed = pay.method === 'upi' || (['card', 'emi'].includes(pay.method) && card.type === 'debit');
       return db.updatePayment(p.id, {
         status: 'paid', payment_id: paidId || null, paid_method: pay.method || null,
         card_type: card.type || null, card_network: card.network || null,

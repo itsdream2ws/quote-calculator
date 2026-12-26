@@ -1,6 +1,6 @@
 // The invoice app: make an invoice, see what each way of paying costs, save, share, look back.
 // Data lives in Supabase (tables invoices, agent_profiles, payment_methods, invoice_payments).
-import { quote, toPaise, addedPercent } from '../supabase/functions/invoice-pay/fees.js';
+import { quote, toPaise, addedPercent, NO_FEE } from '../supabase/functions/invoice-pay/fees.js';
 import { callServer, esc, money, fmtDate, isLogo } from './shared.js';
 import { exportInvoice } from './document.js';
 
@@ -75,8 +75,8 @@ function renderSums() {
 }
 function feeTable(paise) {
   return '<table class="fees"><thead><tr><th>Paid by</th><th>Client pays</th><th>You get</th></tr></thead><tbody>' +
-    methods.filter((m) => m.enabled).map((m) => { const q = quote(paise, m);
-      return '<tr><td>' + esc(m.label) + '<small>' + (q.fee ? '+' + addedPercent(m).toFixed(2) + '%' : 'no added fee') + '</small></td><td>' + money(q.total) + '</td><td>' + money(q.youGet) + '</td></tr>'; }).join('') +
+    methods.map((m) => { const q = quote(paise, m);
+      return '<tr><td>' + esc(m.label) + '<small>' + (q.fee ? '+' + addedPercent(m).toFixed(2) + '%' : 'no added fee') + (m.enabled ? '' : ', not offered') + '</small></td><td>' + money(q.total) + '</td><td>' + money(q.youGet) + '</td></tr>'; }).join('') +
     '</tbody></table>';
 }
 for (const [id, f] of Object.entries(FIELDS)) $(id).addEventListener('input', () => { draft[f] = $(id).value; $(id).classList.remove('bad'); keepDraft(); renderSums(); });
@@ -275,12 +275,12 @@ function renderSettings() {
   $('rzpStatus').className = 'note ' + (server && server.ready && !server.testMode ? 'good' : 'warn');
   $('rzpStatus').textContent = !server ? 'Could not check the Razorpay connection.' : !server.ready ? 'Razorpay is not connected yet. Clients can\'t pay online until the keys are added.'
     : server.testMode ? 'Razorpay is connected in test mode. No real money moves.' : 'Razorpay is connected and taking real payments.';
-  $('methods').innerHTML = methods.map((m) => { const locked = m.id === 'upi' || m.id === 'debit';
+  $('methods').innerHTML = methods.map((m) => { const locked = NO_FEE.includes(m.id);
     return '<fieldset data-m="' + m.id + '"><legend>' + esc(m.label) + '</legend>' +
       '<label>Razorpay fee (%)<input data-f="fee_percent" type="number" inputmode="decimal" min="0" max="20" step="0.01" value="' + Number(m.fee_percent) + '"></label>' +
       '<label>GST on the fee (%)<input data-f="gst_percent" type="number" inputmode="decimal" min="0" max="50" step="0.01" value="' + Number(m.gst_percent) + '"></label>' +
       (locked ? '<span class="check muted">You pay this fee</span>' : '<label class="check"><input data-f="pass_on" type="checkbox"' + (m.pass_on ? ' checked' : '') + '>Add to the client\'s total</label>') +
-      '<label class="check"><input data-f="enabled" type="checkbox"' + (m.enabled ? ' checked' : '') + '>Offer this</label></fieldset>'; }).join('');
+      '<label class="check"><input data-f="enabled" type="checkbox"' + (m.enabled ? ' checked' : '') + '>Offer to clients</label></fieldset>'; }).join('');
 }
 const renderLogo = () => { $('logoBox').innerHTML = isLogo(profile.logo) ? '<img src="' + profile.logo + '" alt="Your logo">' : '<span class="muted">No logo</span>'; $('logoRemove').hidden = !isLogo(profile.logo); };
 async function saveProfile(patch, okText) {
