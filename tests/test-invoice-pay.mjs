@@ -53,6 +53,16 @@ assert.deepStrictEqual(sql.match(/id in \((.*?)\)/)[1].replace(/'/g, '').split('
 M.splice(0, M.length, ...seeded.map(([, id, fee, pass]) => ({ id, label: id, hint: '', fee_percent: +fee, gst_percent: 18, pass_on: pass === 'true', enabled: true })));
 for (const m of M) { const x = world(); assert((await x.do('pay', { method: m.id })).url, m.id); if (NO_FEE.includes(m.id)) assert.strictEqual(x.calls[0][1].amount, 1000000); }
 
+// While Razorpay charges nothing, a 0% rate means the client pays exactly the invoice and no fee is mentioned.
+{
+  const m = by('credit'), was = m.fee_percent; m.fee_percent = 0;
+  const x = world(); await x.do('pay', { method: 'credit' });
+  assert.strictEqual(x.calls[0][1].amount, 1000000); assert.strictEqual(x.calls[0][1].description, 'Invoice INV-1');
+  assert.strictEqual(x.rows[0].fee_paise, 0); assert.strictEqual(addedPercent(m), 0);
+  assert.strictEqual((await x.do('info')).methods.find((o) => o.id === 'credit').fee, 0);
+  m.fee_percent = was;
+}
+
 // The server works out the amount; an amount sent by the browser is ignored.
 let w = world();
 let r = await w.do('pay', { method: 'credit', amount: 1, total: 1 });
