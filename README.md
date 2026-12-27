@@ -99,6 +99,9 @@ You can also look at the data in Supabase: **Table Editor** shows `quotes`, `inv
 - **Log in** with the one shared username and password. Change the password under Settings.
 - **New invoice:** client, items, discount, save. Type the prices you want to keep; the page shows what the client pays and what you receive.
 - **Share** the payment link, send it on WhatsApp, or download a PDF or PNG. The client sees one price, presses Pay, and picks UPI, card, net banking or wallet in Razorpay's window.
+- **Email invoice** writes the email and makes the PDF. On a phone it opens the share sheet with the PDF attached; on a laptop it downloads the PDF and opens a new email. You press send in your own mail app, so it goes from whichever mailbox you choose there.
+- **Without a payment link**, invoices say a secure card payment link will follow. Tick "Put the payment link on invoices" in Settings once Razorpay can take the client's card. The link is never sent in test mode.
+- **Bank transfer details** are typed in Settings, stored behind the login, and shown on unpaid invoices only. Never put them in this repository.
 - **History** lists every saved invoice as Unpaid, Paid or Cancelled. Invoices are never deleted, and a paid invoice can't be changed.
 - **GST** is only charged once a GSTIN is saved in Settings.
 

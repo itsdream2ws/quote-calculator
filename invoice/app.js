@@ -2,7 +2,7 @@
 // Data lives in Supabase (tables invoices, agent_profiles, invoice_payments).
 import { toPaise, costRate, priceWithFee, received } from '../supabase/functions/invoice-pay/fees.js';
 import { callServer, esc, money, fmtDate, isLogo } from './shared.js';
-import { exportInvoice } from './document.js';
+import { makeInvoice, deliver, download, canShare } from './document.js';
 
 const $ = (id) => document.getElementById(id);
 const cfg = window.QC_CONFIG;
@@ -54,9 +54,9 @@ function sums(d) {
 }
 
 // ---------- invoice form ----------
-const FIELDS = { fClient: 'client', fPhone: 'phone', fEmail: 'email', fDetails: 'details', fDate: 'date', fDiscount: 'discount', fTax: 'taxRate', fNotes: 'notes' };
+const FIELDS = { fClient: 'client', fPhone: 'phone', fEmail: 'email', fDetails: 'details', fDate: 'date', fDue: 'due', fDiscount: 'discount', fTax: 'taxRate', fNotes: 'notes' };
 const blankItem = () => ({ description: '', qty: '1', rate: '' });
-const blank = () => ({ id: null, client: '', phone: '', email: '', details: '', date: today(), discount: '', taxRate: String((profile.gstin && profile.taxRate) || 0), notes: '', cover: true, fee: null, items: [blankItem()] });
+const blank = () => ({ id: null, client: '', phone: '', email: '', details: '', date: today(), due: '', discount: '', taxRate: String((profile.gstin && profile.taxRate) || 0), notes: '', cover: true, fee: null, items: [blankItem()] });
 const hasContent = (d) => !!(d.client || d.notes || d.items.some((l) => l.description || l.rate));
 const keepDraft = () => { try { localStorage.setItem(DRAFT, JSON.stringify(draft)); } catch (e) { /* private window */ } };
 
@@ -110,6 +110,7 @@ function validate(d) {
   if (phone && !/^\+\d{8,13}$/.test(phone)) bad($('fPhone'), 'Start the phone number with the country code, like +91 98765 43210.');
   if (d.email.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(d.email.trim())) bad($('fEmail'), 'Check the email address.');
   if (!/^\d{4}-\d{2}-\d{2}$/.test(d.date)) bad($('fDate'), 'Choose the invoice date.');
+  if (d.due && d.due < d.date) bad($('fDue'), 'The due date is before the invoice date.');
   d.items.forEach((l, i) => {
     const f = (n) => $('items').children[i].querySelector('[data-f="' + n + '"]');
     if (!l.description.trim()) bad(f('description'), 'Item ' + (i + 1) + ' needs a description.');
@@ -141,7 +142,7 @@ $('saveBtn').addEventListener('click', async () => {
     const s = sums(draft), old = draft.id && invoices.find((v) => v.id === draft.id), rs = (p) => p / 100, stamp = new Date().toISOString();
     const by = (user.email || '').split('@')[0].toUpperCase();
     // Same shape as the proforma invoices on the quote site, so both can show them.
-    const data = { title: 'INVOICE', date: draft.date, validUntil: '', reference: '',
+    const data = { title: 'INVOICE', date: draft.date, dueDate: draft.due || '', validUntil: '', reference: '',
       company: { name: profile.companyName, details: [profile.companyDetails, profile.gstin && 'GSTIN ' + profile.gstin].filter(Boolean).join('\n') },
       billTo: { name: draft.client.trim(), details: draft.details.trim(), phone: draft.phone.trim(), email: draft.email.trim() },
       currency: 'INR', items: draft.items.map((l) => ({ description: l.description.trim(), qty: num(l.qty), unitPrice: rs(unitPrice(l, draft)), amount: rs(lineAmount(l, draft)) })),
@@ -183,6 +184,11 @@ function payUrl(v) {
   u.searchParams.set('t', v.pay_token);
   return u.href;
 }
+
+// A client must never get a link that only takes pretend money.
+const linkWorks = () => !!(server && server.ready && !server.testMode);
+const wantsLink = () => linkWorks() && !!profile.payLink;
+const bankReady = (p) => !!(p.bankHolder && p.bankName && p.bankAccount && p.bankSwift);
 
 function renderList() {
   const q = $('hSearch').value.trim().toLowerCase(), st = $('hStatus').value;
@@ -231,8 +237,9 @@ function openDetail(id) {
     paid.map((p) => paidLine(p, v)).join('') +
     (paid.length > 1 ? '<p class="note warn">This invoice was paid more than once. Refund the extra payment in Razorpay.</p>' : '') +
     (canPay ? (server && !server.ready ? '<p class="note warn">Razorpay is not connected yet, so clients can\'t pay with the link. Everything else works.</p>' : '') +
-      '<div class="acts"><button class="btn primary" data-act="share">Share payment link</button>' +
-      '<a class="btn" target="_blank" rel="noopener" href="https://wa.me/' + phone + '?text=' + encodeURIComponent(text) + '">Send on WhatsApp</a>' +
+      (server && server.testMode ? '<p class="note warn">Razorpay is in test mode, so clients can\'t pay online yet. You can still email the invoice.</p>' : '') +
+      '<div class="acts"><button class="btn primary" data-act="mail">Email invoice</button>' + (linkWorks() ? '<button class="btn" data-act="share">Share payment link</button>' +
+      '<a class="btn" target="_blank" rel="noopener" href="https://wa.me/' + phone + '?text=' + encodeURIComponent(text) + '">Send on WhatsApp</a>' : '') +
       '<a class="btn" target="_blank" rel="noopener" href="' + esc(payUrl(v)) + '">See what the client sees</a></div>' : '') +
     '<div class="acts"><button class="btn" data-act="pdf">PDF</button><button class="btn" data-act="png">Image (PNG)</button><button class="btn" data-act="copy">Copy as new</button>' +
     (s === 'Unpaid' && inr ? '<button class="btn" data-act="edit">Edit</button>' : '') +
@@ -240,12 +247,69 @@ function openDetail(id) {
   dlg.dataset.id = id; dlg.dataset.text = text;
   if (!dlg.open) dlg.showModal();
 }
+
+// ---------- emailing an invoice ----------
+// The app writes the email and makes the PDF. The person sends it from their own mail app.
+let mail = null;
+const bodyFor = (v, link) => ['Hello ' + v.client_name + ',',
+  'Please find attached invoice ' + v.invoice_number + ' for ' + money(toPaise(v.total), v.data.currency) + (v.data.dueDate ? ', due by ' + fmtDate(v.data.dueDate) : '') + '.',
+  link ? 'You can pay securely here:\n' + payUrl(v) : 'We will send you a secure link to pay by card soon.',
+  bankReady(profile) ? 'You can also pay by bank transfer. The details are on the invoice.' : '',
+  'Thank you,\n' + v.data.company.name].filter(Boolean).join('\n\n');
+function openMail(v) {
+  const link = wantsLink();
+  mail = { v, link, file: null };
+  dlg.innerHTML = '<div class="dhead"><h2 id="dTitle">Email ' + esc(v.invoice_number) + '</h2><button class="x" data-act="close" aria-label="Close">×</button></div>' +
+    '<label>To<input id="mTo" type="email" inputmode="email" autocomplete="off" value="' + esc(v.data.billTo.email || '') + '"></label>' +
+    '<label>Subject<input id="mSubject" value="' + esc('Invoice ' + v.invoice_number + ' from ' + v.data.company.name) + '"></label>' +
+    '<label>Message<textarea id="mBody" rows="11">' + esc(bodyFor(v, link)) + '</textarea></label>' +
+    (linkWorks() ? '<label class="check"><input id="mLink" type="checkbox"' + (link ? ' checked' : '') + '>Include the payment link</label>'
+      : '<p class="muted small">The invoice says a secure card payment link will follow, because Razorpay isn\'t taking real payments yet.</p>') +
+    '<div class="acts"><button class="btn primary" data-act="send" disabled>Making the PDF…</button><button class="btn" data-act="copytext">Copy message</button><button class="btn" data-act="back">Back</button></div>' +
+    '<p class="msg" id="dMsg" role="status"></p>';
+  dlg.scrollTop = 0;
+  if ($('mLink')) $('mLink').onchange = () => {
+    const was = bodyFor(v, mail.link), now = bodyFor(v, $('mLink').checked);
+    // Keep a message the person has changed: only the payment sentence is swapped.
+    const part = (t) => t.split('\n\n')[2], text = $('mBody').value;
+    $('mBody').value = text === was ? now : text.replace(part(was), () => part(now));
+    mail.link = $('mLink').checked; prepareMail();
+  };
+  prepareMail();
+}
+// Made ahead of the tap: phones only open the share sheet straight after a tap.
+async function prepareMail() {
+  const m = mail, link = m.link, b = dlg.querySelector('[data-act=send]');
+  b.disabled = true; b.textContent = 'Making the PDF…'; m.file = null;
+  try {
+    const file = await makePdf(m.v, 'pdf', link);
+    if (mail !== m || m.link !== link || !b.isConnected) return; // closed or changed meanwhile
+    m.file = file; b.disabled = false; b.textContent = canShare(file) ? 'Open in my email app' : 'Download PDF and open email';
+  } catch (err) { if (mail === m) say('dMsg', explain(err), 'err'); }
+}
+async function sendMail() {
+  const to = $('mTo').value.trim(), subject = $('mSubject').value.trim(), text = $('mBody').value;
+  if (!/^[^\s@,?&]+@[^\s@,?&]+\.[^\s@,?&]+$/.test(to)) { say('dMsg', 'Enter the client\'s email address.', 'err'); return $('mTo').focus(); }
+  if (canShare(mail.file)) {
+    navigator.clipboard && navigator.clipboard.writeText(to).catch(() => {}); // a share sheet can't fill in "To"
+    if (await deliver(mail.file, { title: subject, text })) say('dMsg', 'Choose your email app, then paste ' + to + ' into To. The address is copied.', 'good');
+    return;
+  }
+  download(mail.file);
+  location.href = 'mailto:' + encodeURIComponent(to).replace('%40', '@') + '?subject=' + encodeURIComponent(subject) + '&body=' + encodeURIComponent(text.replace(/\n/g, '\r\n'));
+  say('dMsg', 'Attach ' + mail.file.name + ' from your Downloads, then press send. If no email opened, use Copy message and paste it into your webmail.', 'good');
+}
+const makePdf = async (v, kind, link) => {
+  const unpaid = statusOf(v) === 'Unpaid', owner = await ownerOf(v);
+  return makeInvoice(v, kind, { logo: owner.logo, payUrl: link && unpaid && v.data.currency === 'INR' ? payUrl(v) : '', paid: paidOf(v)[0], bank: bankReady(profile) ? profile : null });
+};
+
 // The prices typed by staff, if the invoice still matches them. Otherwise the prices on the invoice, as they are.
 function typedPrices(v) {
   const f = v.data.fee, items = v.data.items, d = f && { cover: f.cover, fee: f };
   return f && f.prices && f.prices.length === items.length && items.every((l, i) => unitPrice({ rate: f.prices[i] }, d) === toPaise(l.unitPrice)) ? f : null;
 }
-const toDraft = (v, f = typedPrices(v)) => ({ cover: !!f && f.cover, fee: f && { fee_percent: f.fee_percent, gst_percent: f.gst_percent }, client: v.client_name, phone: v.data.billTo.phone || '', email: v.data.billTo.email || '', details: v.data.billTo.details || '', date: v.data.date,
+const toDraft = (v, f = typedPrices(v)) => ({ cover: !!f && f.cover, fee: f && { fee_percent: f.fee_percent, gst_percent: f.gst_percent }, client: v.client_name, phone: v.data.billTo.phone || '', email: v.data.billTo.email || '', details: v.data.billTo.details || '', date: v.data.date, due: v.data.dueDate || '',
   discount: v.data.discount ? String(v.data.discount) : '', taxRate: String(v.data.taxRate || 0), notes: v.data.notes || '',
   items: v.data.items.map((l, i) => ({ description: l.description, qty: String(l.qty), rate: String(f ? f.prices[i] : l.unitPrice) })) });
 function startFrom(d) {
@@ -258,7 +322,14 @@ dlg.addEventListener('click', async (e) => {
   const v = invoices.find((x) => x.id === dlg.dataset.id), act = b.dataset.act;
   if (act === 'close') return dlg.close();
   if (act === 'edit') return startFrom({ id: v.id, number: v.invoice_number, ...toDraft(v) });
-  if (act === 'copy') return startFrom({ id: null, ...toDraft(v), fee: null, date: today() });
+  if (act === 'copy') return startFrom({ id: null, ...toDraft(v), fee: null, date: today(), due: '' });
+  if (act === 'mail') return openMail(v);
+  if (act === 'back') return openDetail(v.id);
+  if (act === 'send') return sendMail();
+  if (act === 'copytext') {
+    try { await navigator.clipboard.writeText($('mBody').value); say('dMsg', 'Message copied.', 'good'); } catch (err) { $('mBody').select(); say('dMsg', 'Press copy on your keyboard.'); }
+    return;
+  }
   if (act === 'share') {
     if (navigator.share && matchMedia('(pointer: coarse)').matches) { try { await navigator.share({ text: dlg.dataset.text }); return; } catch (err) { if (err.name === 'AbortError') return; } }
     try { await navigator.clipboard.writeText(payUrl(v)); say('dMsg', 'Payment link copied. Paste it into an email or message.', 'good'); } catch (err) { prompt('Copy this payment link:', payUrl(v)); }
@@ -268,8 +339,7 @@ dlg.addEventListener('click', async (e) => {
   try {
     if (act === 'pdf' || act === 'png') {
       say('dMsg', 'Making the file…');
-      const paid = paidOf(v)[0];
-      await exportInvoice(v, act, { logo: await logoFor(v), payUrl: statusOf(v) === 'Unpaid' && v.data.currency === 'INR' && server && server.ready ? payUrl(v) : '', paid });
+      await deliver(await makePdf(v, act, wantsLink()));
       say('dMsg', '');
     }
     if (act === 'void') {
@@ -280,20 +350,22 @@ dlg.addEventListener('click', async (e) => {
     }
   } catch (err) { say('dMsg', explain(err), 'err'); } finally { b.disabled = false; }
 });
-async function logoFor(v) {
-  if (!v.created_by || v.created_by === user.id) return profile.logo;
+async function ownerOf(v) {
+  if (!v.created_by || v.created_by === user.id) return profile;
   const r = ok(await sb.from('agent_profiles').select('data').eq('user_id', v.created_by).maybeSingle());
-  return r && r.data.logo;
+  return (r && r.data) || {};
 }
 
 // ---------- settings ----------
+const BANK = { sHolder: 'bankHolder', sBank: 'bankName', sAccount: 'bankAccount', sSwift: 'bankSwift', sIfsc: 'bankIfsc' };
 const BIZ = { sName: 'companyName', sDetails: 'companyDetails', sGstin: 'gstin', sTax: 'taxRate', sPayment: 'payment', sTerms: 'terms' };
 function renderSettings() {
-  for (const [id, f] of Object.entries(BIZ)) $(id).value = profile[f] == null ? '' : profile[f];
+  for (const [id, f] of Object.entries({ ...BIZ, ...BANK })) $(id).value = profile[f] == null ? '' : profile[f];
   renderLogo();
   $('rzpStatus').className = 'note ' + (server && server.ready && !server.testMode ? 'good' : 'warn');
   $('rzpStatus').textContent = !server ? 'Could not check the Razorpay connection.' : !server.ready ? 'Razorpay is not connected yet. Clients can\'t pay online until the keys are added.'
     : server.testMode ? 'Razorpay is connected in test mode. No real money moves.' : 'Razorpay is connected and taking real payments.';
+  $('sPayLink').checked = !!profile.payLink;
   const f = feeOf({}); $('sFee').value = f.fee_percent; $('sFeeGst').value = f.gst_percent; renderFeeText();
 }
 const renderFeeText = () => {
@@ -316,6 +388,19 @@ $('bizSave').addEventListener('click', () => {
   if (!(p.taxRate >= 0 && p.taxRate <= 100)) { say('bizMsg', 'GST must be between 0 and 100.', 'err'); return $('sTax').focus(); }
   saveProfile(p, 'Saved. New invoices use these details.').then(() => { if (!hasContent(draft)) draft = blank(); renderForm(); });
 });
+$('bankSave').addEventListener('click', () => {
+  const p = Object.fromEntries(Object.entries(BANK).map(([id, f]) => [f, $(id).value.trim()]));
+  for (const f of ['bankAccount', 'bankSwift', 'bankIfsc']) p[f] = p[f].toUpperCase().replace(/\s/g, '');
+  const any = Object.values(p).some(Boolean), stop = (id, t) => { say('bankMsg', t, 'err'); $(id).focus(); };
+  if (any) {
+    for (const [id, t] of [['sHolder', 'account name'], ['sBank', 'bank'], ['sAccount', 'account number'], ['sSwift', 'SWIFT code']]) if (!p[BANK[id]]) return stop(id, 'Enter the ' + t + '.');
+    if (!/^[A-Z0-9]{6,34}$/.test(p.bankAccount)) return stop('sAccount', 'Check the account number.');
+    if (!/^[A-Z]{6}[A-Z0-9]{2}([A-Z0-9]{3})?$/.test(p.bankSwift)) return stop('sSwift', 'Check the SWIFT code. It has 8 or 11 letters and numbers.');
+    if (p.bankIfsc && !/^[A-Z]{4}0[A-Z0-9]{6}$/.test(p.bankIfsc)) return stop('sIfsc', 'Check the IFSC. It has 11 letters and numbers, and the fifth is a zero.');
+  }
+  saveProfile(p, any ? 'Saved. Unpaid invoices now show these details.' : 'Bank details removed from invoices.', 'bankMsg');
+});
+$('sPayLink').addEventListener('change', async () => { if (!(await saveProfile({ payLink: $('sPayLink').checked }, 'Saved.', 'linkMsg'))) $('sPayLink').checked = !!profile.payLink; });
 $('logoRemove').addEventListener('click', () => saveProfile({ logo: '' }, 'Logo removed.'));
 $('logoFile').addEventListener('change', async (e) => {
   const f = e.target.files[0]; e.target.value = ''; if (!f) return;

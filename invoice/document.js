@@ -1,23 +1,28 @@
-// The invoice as a page: PDF or PNG. On a phone it opens the share sheet, otherwise it downloads.
+// The invoice as a page: PDF or PNG.
 import { esc, br, money, fmtDate, isLogo } from './shared.js';
 import { toPaise } from '../supabase/functions/invoice-pay/fees.js';
 
-function html(v, { logo, payUrl, paid }) {
+function html(v, { logo, payUrl, paid, bank }) {
   const d = v.data, m = (n) => money(toPaise(n), d.currency), block = (t, s) => s ? '<div class="d-block keep"><b>' + t + '</b><p>' + br(s) + '</p></div>' : '';
   const sum = (k, val, c) => '<tr class="' + (c || '') + '"><td>' + k + '</td><td>' + val + '</td></tr>';
+  const open = !paid && !v.voided_at;
+  const rows = open && bank ? [['Account name', bank.bankHolder], ['Bank', bank.bankName], ['Account number', bank.bankAccount], ['SWIFT/BIC', bank.bankSwift], ['IFSC', bank.bankIfsc], ['Reference', v.invoice_number]].filter((r) => r[1]) : [];
   const contact = [d.billTo.details, d.billTo.phone, d.billTo.email].filter(Boolean).join('\n');
   return '<div class="d-top"><div>' + (isLogo(logo) ? '<img src="' + logo + '" alt="">' : '') + '<h1>' + esc(d.company.name) + '</h1><p>' + br(d.company.details) + '</p></div>' +
-    '<div class="d-meta"><h2>' + esc(d.title || 'INVOICE') + '</h2><p>' + esc(v.invoice_number) + '<br>' + esc(fmtDate(d.date)) + '</p>' + (v.voided_at ? '<strong>CANCELLED</strong>' : paid ? '<strong class="ok">PAID</strong>' : '') + '</div></div>' +
+    '<div class="d-meta"><h2>' + esc(d.title || 'INVOICE') + '</h2><p>' + esc(v.invoice_number) + '<br>' + esc(fmtDate(d.date)) + (d.dueDate ? '<br><b>Due ' + esc(fmtDate(d.dueDate)) + '</b>' : '') + '</p>' + (v.voided_at ? '<strong>CANCELLED</strong>' : paid ? '<strong class="ok">PAID</strong>' : '') + '</div></div>' +
     '<div class="d-block"><b>Bill to</b><p><strong>' + esc(v.client_name) + '</strong>' + (contact ? '<br>' + br(contact) : '') + '</p></div>' +
     '<table class="d-items"><thead><tr><th>Description</th><th>Qty</th><th>Price</th><th>Amount</th></tr></thead><tbody>' +
     d.items.map((l) => '<tr class="keep"><td>' + br(l.description) + '</td><td>' + esc(l.qty) + '</td><td>' + m(l.unitPrice) + '</td><td>' + m(l.amount) + '</td></tr>').join('') + '</tbody></table>' +
     '<table class="d-sums keep">' + (d.discount || d.tax ? sum('Subtotal', m(d.subtotal)) : '') + (d.discount ? sum('Discount', '−' + m(d.discount)) : '') +
     (d.tax ? sum(esc(d.taxLabel || 'GST') + ' ' + esc(d.taxRate) + '%', m(d.tax)) : '') + sum('Total', m(d.total), 'grand') + '</table>' +
-    (payUrl ? '<div class="d-block keep"><b>Pay online</b><p><a data-pay>' + esc(payUrl) + '</a><br>UPI, cards, net banking and wallets.</p></div>' : '') +
-    block('Bank details', d.payment) + block('Notes', d.notes) + block('Terms', d.terms);
+    (open && payUrl ? '<div class="d-block keep"><b>Pay by card or online</b><p><a data-pay>' + esc(payUrl) + '</a></p></div>'
+      : open && d.currency === 'INR' ? '<div class="d-block keep"><b>Pay by card</b><p>A secure card payment link will follow.</p></div>' : '') +
+    (rows.length ? '<div class="d-block keep"><b>Pay by bank transfer</b><table class="d-bank">' + rows.map((r) => '<tr><td>' + r[0] + '</td><td data-copy>' + esc(r[1]) + '</td></tr>').join('') + '</table></div>' : '') +
+    block('Payment details', d.payment) + block('Notes', d.notes) + block('Terms', d.terms);
 }
 
-export async function exportInvoice(v, kind, opts) {
+// Returns the finished file.
+export async function makeInvoice(v, kind, opts) {
   const el = document.createElement('div');
   el.className = 'doc'; el.innerHTML = html(v, opts);
   document.body.appendChild(el);
@@ -34,6 +39,7 @@ export async function exportInvoice(v, kind, opts) {
       }
     }
     const link = el.querySelector('[data-pay]'), lr = link && link.getBoundingClientRect(), ly = link && lr.top - top(), lx = link && lr.left - el.getBoundingClientRect().left;
+    const copy = [...el.querySelectorAll('[data-copy]')].map((c) => { const r = c.getBoundingClientRect(), b = el.getBoundingClientRect(); return { text: c.textContent, x: r.left - b.left, y: r.top - b.top, h: r.height }; });
     const canvas = await window.html2canvas(el, { scale: 2, backgroundColor: '#ffffff', logging: false });
     const name = (v.invoice_number + '_' + v.client_name).replace(/[^\p{L}\p{N}_-]+/gu, '_').slice(0, 60);
     let blob;
@@ -48,13 +54,23 @@ export async function exportInvoice(v, kind, opts) {
         pdf.addImage(c.toDataURL('image/jpeg', 0.92), 'JPEG', 0, 0, 210, h * 210 / canvas.width);
       }
       if (link) { const p = Math.floor(ly / pageH); pdf.setPage(p + 1); pdf.link(lx * mm, (ly - p * pageH) * mm, lr.width * mm, lr.height * mm, { url: opts.payUrl }); }
+      // The page is a picture, so lay invisible text over the bank details: the client can then copy the numbers.
+      for (const c of copy) { const p = Math.floor(c.y / pageH); pdf.setPage(p + 1); pdf.setFontSize(10); pdf.text(c.text, c.x * mm, (c.y + c.h * 0.7 - p * pageH) * mm, { renderingMode: 'invisible' }); }
       blob = pdf.output('blob');
     }
-    const file = new File([blob], name + '.' + kind, { type: blob.type });
-    if (matchMedia('(pointer: coarse)').matches && navigator.canShare && navigator.canShare({ files: [file] })) {
-      try { await navigator.share({ files: [file] }); return; } catch (err) { if (err.name === 'AbortError') return; }
-    }
-    const a = document.createElement('a'); a.href = URL.createObjectURL(file); a.download = file.name; document.body.appendChild(a); a.click(); a.remove();
-    setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+    return new File([blob], name + '.' + kind, { type: blob.type });
   } finally { el.remove(); }
+}
+
+export const canShare = (file) => matchMedia('(pointer: coarse)').matches && !!navigator.canShare && navigator.canShare({ files: [file] });
+export function download(file) {
+  const a = document.createElement('a'); a.href = URL.createObjectURL(file); a.download = file.name; document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+}
+// On a phone this opens the share sheet, otherwise it downloads.
+export async function deliver(file, extra) {
+  if (canShare(file)) {
+    try { await navigator.share({ files: [file], ...extra }); return true; } catch (err) { if (err.name === 'AbortError') return false; }
+  }
+  download(file); return true;
 }
