@@ -1,6 +1,6 @@
 // The invoice as a page: PDF or PNG.
-import { esc, br, money, fmtDate, isLogo } from './shared.js?v=17';
-import { toPaise } from '../supabase/functions/invoice-pay/fees.js?v=17';
+import { esc, br, money, fmtDate, isLogo } from './shared.js?v=18';
+import { toPaise } from '../supabase/functions/invoice-pay/fees.js?v=18';
 
 function html(v, { logo, payUrl, paid, bank }) {
   const d = v.data, m = (n) => money(toPaise(n), d.currency), block = (t, s) => s ? '<div class="d-block keep"><b>' + t + '</b><p>' + br(s) + '</p></div>' : '';
@@ -56,16 +56,16 @@ function read(el) {
   }
   const texts = document.createTreeWalker(el, NodeFilter.SHOW_TEXT), range = document.createRange();
   while (texts.nextNode()) {
-    const node = texts.currentNode, s = getComputedStyle(node.parentElement), size = parseFloat(s.fontSize), bold = Number(s.fontWeight) >= 600;
+    const node = texts.currentNode, s = getComputedStyle(node.parentElement), size = parseFloat(s.fontSize), bold = Number(s.fontWeight) >= 600, right = /right|end/.test(s.textAlign);
     pen.font = (bold ? '700 ' : '400 ') + size + 'px ' + FAMILY;
     const lines = []; let at = 0;
     for (const ch of node.data) { // where the browser put each letter tells where its lines break
       range.setStart(node, at); range.setEnd(node, at += ch.length);
       const r = range.getBoundingClientRect(), last = lines[lines.length - 1];
-      if (!r.width && !last) continue;
+      if (!r.width && !last && /\s/.test(ch)) continue; // Safari gives the first half of some Indian letters no width
       const p = place(r);
-      if (last && (!r.width || Math.abs(p.y - last.y) < size / 2)) { last.text += ch; if (r.width) { const right = Math.max(last.x + last.w, p.x + p.w); last.x = Math.min(last.x, p.x); last.w = right - last.x; } }
-      else lines.push({ kind: 'text', ...p, text: ch, size, bold, color: s.color });
+      if (last && (!r.width || Math.abs(p.y - last.y) < size / 2)) { last.text += ch; if (r.width) { const end = Math.max(last.x + last.w, p.x + p.w); last.x = Math.min(last.x, p.x); last.w = end - last.x; } }
+      else lines.push({ kind: 'text', ...p, text: ch, size, bold, right, color: s.color });
     }
     const m = pen.measureText('x'), up = m.fontBoundingBoxAscent / (m.fontBoundingBoxAscent + m.fontBoundingBoxDescent);
     for (const l of lines) { l.text = l.text.replace(/\s+/g, ' ').trimEnd(); if (l.text) out.push({ ...l, base: l.y + l.h * up }); }
@@ -97,7 +97,7 @@ function drawPicture(items, W, H) {
 }
 function writeLine(p, i, x, y) {
   p.font = (i.bold ? '700 ' : '400 ') + i.size + 'px ' + FAMILY; if ('fontKerning' in p) p.fontKerning = 'none';
-  p.fillStyle = i.color; p.fillText(i.text, x, y);
+  p.fillStyle = i.color; p.fillText(i.text, i.right ? x + i.w - p.measureText(i.text).width : x, y); // by its right edge, as browsers round letter widths differently
 }
 
 function drawPdf(items, fonts, W, pageH, { title, payUrl }) {
@@ -115,7 +115,7 @@ function drawPdf(items, fonts, W, pageH, { title, payUrl }) {
     pdf.setFont('Invoice', i.bold ? 'bold' : 'normal');
     const known = pdf.internal.getFont().metadata;
     if ([...i.text].every((ch) => known.characterToGlyph(ch.codePointAt(0)) > 0)) {
-      pdf.setFontSize(i.size * 0.75); pdf.setTextColor(...rgb(i.color)); pdf.text(i.text, i.x, i.base - n * pageH);
+      pdf.setFontSize(i.size * 0.75); pdf.setTextColor(...rgb(i.color)); pdf.text(i.text, i.right ? i.x + i.w - pdf.getTextWidth(i.text) : i.x, i.base - n * pageH);
     } else { // a language the font doesn't have, such as Hindi or Malayalam: the device draws this one line as a sharp picture
       const pad = 4, w = i.w + 2 * pad, h = i.h + 2 * pad;
       pdf.addImage(picture(w * 5, h * 5, (p) => { p.scale(5, 5); writeLine(p, i, pad, i.base - i.y + pad); }), 'PNG', i.x - pad, y - pad, w, h, undefined, 'FAST');

@@ -125,11 +125,12 @@ export function createHandler({ db, send, readMail, parse, keepCopy, check, chec
   }
 
   // Looks in the mailbox for replies to invoices, and for emails that bounced. Never touches the mails or an invoice's paid mark.
-  async function checkReplies() {
+  async function checkReplies(pressed) {
     if (!ready) return { checkedAt: null };
-    // At most once a minute however many people have the app open, and a refused password isn't tried again for an hour.
-    const last = await db.claimCheck(new Date(now()).toISOString(), new Date(now() + 60000).toISOString());
-    if (!last.claimed) return { checkedAt: last.checked_at, failed: last.failed };
+    // At most every 15 seconds however many people have the app open, or 3 seconds when someone presses Refresh.
+    // A refused password isn't tried again for an hour. `skipped` says that nobody looked just now.
+    const start = now(), last = await db.claimCheck(new Date(start + (pressed ? 12000 : 0)).toISOString(), new Date(start + 15000).toISOString());
+    if (!last.claimed) return { checkedAt: last.checked_at, failed: last.failed, skipped: true };
     try {
       const sent = await db.sentSince(new Date(now() - WATCH).toISOString());
       if (sent.length) {
@@ -137,7 +138,7 @@ export function createHandler({ db, send, readMail, parse, keepCopy, check, chec
         const mail = await readMail({ since, relevant: (m) => Object.keys(findReplies(sent, [m], mailbox)).length > 0 });
         for (const [id, patch] of Object.entries(findReplies(sent, mail, mailbox))) await db.update(id, patch);
       }
-      const at = new Date(now()).toISOString();
+      const at = new Date(start).toISOString(); // an email that came in while looking may have been missed
       await db.checked({ checked_at: at, failed: false });
       return { checkedAt: at, failed: false };
     } catch (err) {
@@ -159,7 +160,7 @@ export function createHandler({ db, send, readMail, parse, keepCopy, check, chec
       let body; try { body = JSON.parse(await req.text()); } catch (e) { throw new UserError('Bad request.'); }
       if (body && body.action === 'status') return reply({ ready, mailbox });
       if (body && body.action === 'check') return reply(await checkMailbox());
-      if (body && body.action === 'replies') return reply(await checkReplies());
+      if (body && body.action === 'replies') return reply(await checkReplies(body.now === true));
       if (body && body.action === 'reply') return reply(await showReplies(String(body.invoiceId || '')));
       if (body && body.action === 'send') return reply(await sendInvoice(body, user));
       throw new UserError('Unknown action.');
