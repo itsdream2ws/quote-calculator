@@ -16,7 +16,7 @@ function html(v, { logo, payUrl, paid, bank }) {
     '<table class="d-sums keep">' + (d.discount || d.tax ? sum('Subtotal', m(d.subtotal)) : '') + (d.discount ? sum('Discount', '−' + m(d.discount)) : '') +
     (d.tax ? sum(esc(d.taxLabel || 'GST') + ' ' + esc(d.taxRate) + '%', m(d.tax)) : '') + sum('Total', m(d.total), 'grand') + '</table>' +
     (open && payUrl ? '<div class="d-block keep"><b>Pay by card or online</b><p><a data-pay>' + esc(payUrl) + '</a>' + (d.fee && d.fee.cover ? '' : '<br>A payment fee may be added. You see it before you pay.') + '</p></div>' : '') +
-    (rows.length ? '<div class="d-block keep"><b>' + (payUrl ? 'Or pay' : 'Pay') + ' by SWIFT bank transfer</b><p>Please send the total to the account below.</p><table class="d-bank">' + rows.map((r) => '<tr><td>' + r[0] + '</td><td data-copy>' + esc(r[1]) + '</td></tr>').join('') + '</table><p>Use ' + esc(v.invoice_number) + ' as the payment reference, then reply to our email with your transfer confirmation.</p></div>' : '') +
+    (rows.length ? '<div class="d-block keep"><b>' + (payUrl ? 'Or pay' : 'Pay') + ' by SWIFT bank transfer</b><p>Please send the total to the account below.</p><table class="d-bank">' + rows.map((r) => '<tr><td>' + r[0] + '</td><td data-copy>' + esc(r[1]) + '</td></tr>').join('') + '</table><p>Use ' + esc(v.invoice_number) + ' as the payment reference. After you pay, please send a screenshot of your SWIFT confirmation as a reply to our email.</p></div>' : '') +
     block('Payment details', d.payment) + block('Notes', d.notes) + block('Terms', d.terms);
 }
 
