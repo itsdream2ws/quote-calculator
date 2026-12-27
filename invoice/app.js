@@ -2,9 +2,9 @@
 // Data lives in Supabase (tables invoices, invoice_settings, invoice_payments).
 // Two kinds of login: the admin does everything; staff make and email invoices. Hiding buttons here is only
 // for tidiness: the database refuses the rest (supabase/invoice-payments.sql).
-import { toPaise, costRate, priceWithFee, received } from '../supabase/functions/invoice-pay/fees.js';
-import { callServer, esc, money, fmtDate, isLogo, EMAIL_URL, clean, cleanAll } from './shared.js';
-import { makeInvoice, deliver, download, canShare } from './document.js';
+import { toPaise, costRate, priceWithFee, received } from '../supabase/functions/invoice-pay/fees.js?v=14';
+import { callServer, esc, money, fmtDate, isLogo, EMAIL_URL, clean, cleanAll } from './shared.js?v=14';
+import { makeInvoice, loadPdf, deliver, download, canShare } from './document.js?v=14';
 
 const $ = (id) => document.getElementById(id);
 const cfg = window.QC_CONFIG;
@@ -272,6 +272,9 @@ function openDetail(id) {
 // Until that is set up, or if it fails, the person can send it from their own mail app instead.
 let mail = null;
 const canPost = () => !!(post && post.ready);
+// Can the server send from the billing mailbox? Remembers the answer, and asks again if there wasn't one.
+let asking = null;
+const askPost = () => asking || (asking = run('status', {}, EMAIL_URL).catch(() => null).then((r) => { post = r; asking = null; }));
 const lastEmail = (id) => emails.filter((m) => m.invoice_id === id && (m.status === 'sent' || m.status === 'unknown')).sort((a, b) => a.created_at.localeCompare(b.created_at)).pop();
 const when = (iso) => new Date(iso).toLocaleString('en-GB', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
 const emailedLine = (v) => { const m = lastEmail(v.id);
@@ -286,17 +289,19 @@ const bodyFor = (v, link) => ['Dear guest,',
   link ? linkPart(v) : '',
   bankReady(profile) ? (link ? 'Or pay' : 'Please pay') + ' by bank transfer. All the bank details are on the invoice, for transfers from India or from abroad. Use ' + v.invoice_number + ' as the payment reference.\n\nAfter you pay, please send a screenshot of your transfer confirmation as a reply to this email.' : '',
   'Thank you,\n' + v.data.company.name].filter(Boolean).join('\n\n');
-function openMail(v) {
+async function openMail(v) {
+  // Sending may only have been unreachable when the app started, so ask again before falling back.
+  if (!canPost()) { say('dMsg', 'One moment…'); await askPost(); if (!dlg.open || dlg.dataset.id !== v.id) return; }
   const link = wantsLink();
   mail = { v, link, file: null, id: crypto.randomUUID() };
   dlg.innerHTML = '<div class="dhead"><h2 id="dTitle">Email ' + esc(v.invoice_number) + '</h2><button class="x" data-act="close" aria-label="Close">×</button></div>' +
-    (canPost() ? '<p class="muted small">From ' + esc(post.mailbox) + ', with the PDF attached. Replies go there too.</p>' : '') + emailedLine(v) +
+    (canPost() ? '<p class="muted small">From ' + esc(post.mailbox) + ', with the PDF attached. Replies go there too.</p>' : '<p class="note warn">The app can\'t reach the billing mailbox right now, so nothing can be sent from it. Check the internet, then press Try again.</p>') + emailedLine(v) +
     '<label>To<input id="mTo" type="email" inputmode="email" autocomplete="off" value="' + esc(v.data.billTo.email || '') + '"></label>' +
     '<label>Subject<input id="mSubject" value="' + esc('Invoice ' + v.invoice_number + ' from ' + v.data.company.name) + '"></label>' +
     '<label>Message<textarea id="mBody" rows="11">' + esc(bodyFor(v, link)) + '</textarea></label>' +
     (linkWorks() ? '<label class="check"><input id="mLink" type="checkbox"' + (link ? ' checked' : '') + '>Include the payment link</label>'
       : '') + (noWayToPay(v, link) ? '<p class="note warn" id="mWarn">' + noWayText() + '</p>' : '') +
-    '<div class="acts"><button class="btn primary" data-act="' + (canPost() ? 'post' : 'send') + '" disabled>Making the PDF…</button>' + (canPost() ? '<button class="btn" data-act="send" disabled>Use my own email app</button>' : '') + '<button class="btn" data-act="copytext">Copy message</button><button class="btn" data-act="back">Back</button></div>' +
+    '<div class="acts">' + (canPost() ? '<button class="btn primary" data-act="post" disabled>Making the PDF…</button>' : '<button class="btn primary" data-act="mail">Try again</button>') + '<button class="btn" data-act="send" disabled>Use my own email app</button><button class="btn" data-act="copytext">Copy message</button><button class="btn" data-act="back">Back</button></div>' +
     '<p class="msg" id="dMsg" role="status"></p>';
   dlg.scrollTop = 0;
   if ($('mLink')) $('mLink').onchange = () => {
@@ -310,12 +315,12 @@ function openMail(v) {
 }
 // Made ahead of the tap: phones only open the share sheet straight after a tap.
 async function prepareMail() {
-  const m = mail, link = m.link, own = dlg.querySelector('[data-act=send]'), b = dlg.querySelector('[data-act=post]') || own;
-  own.disabled = b.disabled = true; b.textContent = 'Making the PDF…'; m.file = null;
+  const m = mail, link = m.link, own = dlg.querySelector('[data-act=send]'), b = dlg.querySelector('[data-act=post]');
+  own.disabled = true; if (b) { b.disabled = true; b.textContent = 'Making the PDF…'; } m.file = null;
   try {
     const file = await makePdf(m.v, 'pdf', link);
-    if (mail !== m || m.link !== link || !b.isConnected) return; // closed or changed meanwhile
-    m.file = file; own.disabled = b.disabled = noWayToPay(m.v, link); b.textContent = b !== own ? 'Send invoice' : canShare(file) ? 'Open in my email app' : 'Download PDF and open email';
+    if (mail !== m || m.link !== link || !own.isConnected) return; // closed or changed meanwhile
+    m.file = file; own.disabled = noWayToPay(m.v, link); if (b) { b.disabled = own.disabled; b.textContent = 'Send invoice'; }
   } catch (err) { if (mail === m) say('dMsg', explain(err), 'err'); }
 }
 const toBase64 = (file) => new Promise((done, no) => { const f = new FileReader(); f.onload = () => done(f.result.split(',')[1]); f.onerror = () => no(new Error('The PDF could not be read.')); f.readAsDataURL(file); });
@@ -535,12 +540,14 @@ async function start(u) {
   document.querySelectorAll('.admin').forEach((e) => { e.hidden = !admin; }); $('staffOut').hidden = admin;
   if (!CARDS) document.querySelectorAll('.rzp').forEach((e) => { e.hidden = true; });
   profile = await withDefaults((p && p.data) || {});
-  [server, post] = await Promise.all([CARDS ? run('status', {}).catch(() => null) : null, run('status', {}, EMAIL_URL).catch(() => null)]);
+  if (CARDS) server = await run('status', {}).catch(() => null);
+  askPost(); // not waited for: the first screen doesn't need it
   try { draft = JSON.parse(localStorage.getItem(DRAFT)); } catch (e) { draft = null; }
   if (!draft || !Array.isArray(draft.items) || !draft.items.length || typeof draft.cover !== 'boolean') draft = blank();
-  $('login').classList.add('hidden'); $('app').classList.remove('hidden');
+  $('splash').hidden = true; $('login').classList.add('hidden'); $('app').classList.remove('hidden');
   if (!admin || !CARDS) draft.cover = false;
   renderForm(); show('edit');
+  setTimeout(() => loadPdf().catch(() => {}), 1500); // ready by the time an invoice is
 }
 $('login').addEventListener('submit', async (e) => {
   e.preventDefault();
@@ -553,8 +560,24 @@ $('login').addEventListener('submit', async (e) => {
   } catch (err) { say('loginMsg', /invalid login/i.test(err.message) ? 'Wrong username or password.' : explain(err), 'err'); } finally { b.disabled = false; }
 });
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+
+// ---------- updates ----------
+// A page left open keeps running the version it started with. So look for a newer one when the person comes back
+// to it, and every few minutes. The invoice being typed is kept, so reloading is safe there; anywhere else, ask.
+const VERSION = Number(new URL(import.meta.url).searchParams.get('v'));
+async function checkVersion() {
+  let v; try { v = (await (await fetch('version.json', { cache: 'no-store' })).json()).version; } catch (e) { return; }
+  if (!(v > VERSION)) return;
+  const typing = dlg.open || saving || !$('view-settings').classList.contains('hidden') || !$('login').classList.contains('hidden') || (document.activeElement && /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName));
+  if (!typing && sessionStorage.getItem('inv.updated') !== String(v)) { sessionStorage.setItem('inv.updated', v); location.reload(); return; } // once, so it can't loop
+  $('update').hidden = false;
+}
+$('updateBtn').addEventListener('click', () => location.reload());
+document.addEventListener('visibilitychange', () => { if (!document.hidden) checkVersion(); });
+window.addEventListener('focus', checkVersion);
+setInterval(checkVersion, 5 * 60000);
 (async () => {
   const { data } = await sb.auth.getSession();
   if (data.session) { try { return await start(data.session.user); } catch (err) { say('loginMsg', explain(err), 'err'); } }
-  $('login').classList.remove('hidden');
+  $('splash').hidden = true; $('login').classList.remove('hidden');
 })();

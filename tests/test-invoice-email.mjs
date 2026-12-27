@@ -1,5 +1,6 @@
 // Run: node tests/test-invoice-email.mjs   (the rules for emailing an invoice, with a pretend mail server)
 import assert from 'node:assert';
+import { readFileSync } from 'node:fs';
 import { createHandler, notSent } from '../supabase/functions/invoice-email/handler.js';
 
 const ID = (n) => '11111111-1111-4111-8111-' + String(n).padStart(12, '0'), PDF = Buffer.from('%PDF-1.7 test').toString('base64');
@@ -51,4 +52,9 @@ w = world(); w.inv.billing = false; assert.strictEqual((await w.mail()).code, 40
 w = world(); await w.mail({ subject: 'A\r\nBcc: b@example.com' }); assert.strictEqual(w.sent[0].subject, 'A Bcc: b@example.com');
 w = world(); for (let i = 0; i < 100; i++) w.rows.push({ id: ID(100 + i), invoice_id: 'other', status: 'sent' }); assert.strictEqual((await w.mail()).code, 429);
 for (const [e, v] of [[{ code: 'ECONNECTION', early: true }, true], [{ code: 'EENVELOPE', responseCode: 550 }, true], [{ responseCode: 554 }, true], [{ code: 'ETIMEDOUT', command: 'CONN', early: false }, false], [{}, false]]) assert.strictEqual(notSent(e), v);
+// the app's version is the same in every place it's written, or open pages would never update
+const file = (f) => readFileSync(new URL('../invoice/' + f, import.meta.url), 'utf8'), V = JSON.parse(file('version.json')).version;
+assert(file('sw.js').includes("'invoices-v" + V + "'"));
+for (const [f, n] of [['index.html', 6], ['app.js', 3], ['document.js', 2]]) assert.deepStrictEqual([...file(f).matchAll(/\?v=(\d+)['"]/g)].map((m) => Number(m[1])), Array(n).fill(V), f);
+assert(!/from '[^']+\.js'/.test(file('app.js') + file('document.js')));
 console.log('invoice email tests ok');
