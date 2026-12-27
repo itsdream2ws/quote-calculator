@@ -1,11 +1,13 @@
-// Supabase edge function: emails an invoice from billing@horebtours.com, with the PDF attached.
+// Supabase edge function: emails an invoice from billing@horebtours.com, with the PDF attached, and looks there for replies.
 // Secret (Supabase > Edge Functions > Secrets), typed by the owner: BILLING_EMAIL_PASSWORD
 // Deployed with verify_jwt off; handler.js turns away anyone who isn't logged in to the invoice app.
 // Supabase blocks ports 25 and 587, so this uses Hostinger's port 465.
 import { createClient } from 'npm:@supabase/supabase-js@2';
+import PostalMime from 'npm:postal-mime@4.2.1';
 import { createHandler } from './handler.js';
+import { encodeBase64 } from 'jsr:@std/encoding@1/base64';
 import { mailer } from './mail.js';
-import { saveToSent } from './imap.js';
+import { readMail, saveToSent } from './imap.js';
 
 const env = (k: string) => (Deno.env.get(k) || '').trim();
 const secretKey = env('SUPABASE_SECRET_KEYS') ? JSON.parse(env('SUPABASE_SECRET_KEYS')).default : env('SUPABASE_SERVICE_ROLE_KEY');
@@ -25,7 +27,16 @@ const db = {
   add: async (row: object) => { const { error } = await emails().insert(row); if (error && error.code !== '23505') throw new Error(error.message); return !error; },
   update: async (id: string, patch: object) => ok(await emails().update(patch).eq('id', id).select().single()),
   // A send that never reported back: nobody knows whether it went.
-  expire: async (before: string) => ok(await emails().update({ status: 'unknown', error: 'No answer' }).eq('status', 'sending').lt('created_at', before))
+  expire: async (before: string) => ok(await emails().update({ status: 'unknown', error: 'No answer' }).eq('status', 'sending').lt('created_at', before)),
+  // deno-lint-ignore no-explicit-any
+  sentSince: async (at: string) => ok(await emails().select('id, invoice_id, to_email, created_at, replied_at, reply_file, bounced_at, invoices(invoice_number)').in('status', ['sent', 'unknown']).gte('created_at', at).order('created_at').limit(1000)).map((e: any) => ({ ...e, number: e.invoices.invoice_number })),
+  // Takes the next turn to look in the mailbox, if one is due.
+  claimCheck: async (now: string, next: string) => {
+    const got = ok(await sb.from('invoice_mail_check').update({ next_at: next }).eq('id', 1).lte('next_at', now).select().maybeSingle());
+    return { ...(got || ok(await sb.from('invoice_mail_check').select('*').eq('id', 1).single())), claimed: !!got };
+  },
+  lastCheck: async () => ok(await sb.from('invoice_mail_check').select('*').eq('id', 1).single()),
+  checked: async (patch: object) => ok(await sb.from('invoice_mail_check').update(patch).eq('id', 1))
 };
 
 async function userOf(req: Request) {
@@ -38,4 +49,11 @@ async function userOf(req: Request) {
 
 const { send, check } = mailer({ host: 'smtp.hostinger.com', user: mailbox, pass });
 const sentFolder = (raw?: Uint8Array) => saveToSent({ host: 'imap.hostinger.com', user: mailbox, pass, raw });
-Deno.serve(createHandler({ db, userOf, mailbox, ready, send, keepCopy: sentFolder, check, checkCopy: sentFolder }));
+// deno-lint-ignore no-explicit-any
+const inbox = (o: any) => readMail({ host: 'imap.hostinger.com', user: mailbox, pass, ...o });
+const parse = async (raw: Uint8Array) => {
+  const m = await PostalMime.parse(raw, { attachmentEncoding: 'arraybuffer' });
+  // deno-lint-ignore no-explicit-any
+  return { text: m.text, html: m.html, attachments: m.attachments.map((a: any) => { const bytes = new Uint8Array(a.content); return { name: a.filename, bytes, base64: encodeBase64(bytes) }; }) };
+};
+Deno.serve(createHandler({ db, readMail: inbox, parse, userOf, mailbox, ready, send, keepCopy: sentFolder, check, checkCopy: sentFolder }));

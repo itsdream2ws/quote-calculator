@@ -201,7 +201,12 @@ create table public.invoice_emails (
   error      text,
   sent_by    uuid references auth.users (id) on delete set null,
   created_at timestamptz not null default now(),
-  sent_at    timestamptz
+  sent_at    timestamptz,
+  replied_at timestamptz, -- the latest reply, found in the billing mailbox. Not proof of payment.
+  reply_from text,
+  reply_file boolean not null default false, -- a reply had a file or picture
+  reply_spam boolean not null default false, -- the latest reply is in the Spam folder
+  bounced_at timestamptz  -- the client's mail server refused it
 );
 create index invoice_emails_invoice_id_idx on public.invoice_emails (invoice_id);
 create index invoice_emails_created_at_idx on public.invoice_emails (created_at);
@@ -211,3 +216,15 @@ create policy "invoice app read" on public.invoice_emails for select to authenti
 revoke all on public.invoice_emails from anon, authenticated;
 grant select on public.invoice_emails to authenticated;
 grant select, insert, update on public.invoice_emails to service_role;
+
+-- When the billing mailbox was last looked at for replies. Only the function uses it.
+create table public.invoice_mail_check (
+  id         int primary key check (id = 1),
+  next_at    timestamptz not null default now(),
+  checked_at timestamptz,
+  failed     boolean not null default false
+);
+insert into public.invoice_mail_check (id) values (1);
+alter table public.invoice_mail_check enable row level security;
+revoke all on public.invoice_mail_check from anon, authenticated;
+grant select, update on public.invoice_mail_check to service_role;

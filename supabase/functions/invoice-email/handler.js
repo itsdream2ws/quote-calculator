@@ -1,6 +1,8 @@
 // The rules for emailing an invoice, kept free of Supabase and mail server details so they can be tested
 // (tests/test-invoice-email.mjs). index.ts supplies `db`, `send`, `keepCopy` and `userOf`.
 
+import { fileType, findReplies, idFor, matchOf, replyText } from './replies.js';
+
 export class UserError extends Error {
   constructor(message, status = 400, extra = {}) { super(message); this.status = status; this.extra = extra; }
 }
@@ -21,7 +23,10 @@ export function reason(err, mailbox) {
   return 'The mail server could not be reached. Try again in a minute.';
 }
 
-export function createHandler({ db, send, keepCopy, check, checkCopy, userOf, ready, mailbox, now = () => Date.now(), log = console.error }) {
+const MAX_REPLY = 5e6; // bytes, as the function gets 2 seconds of computing time; a bigger reply has to be read in the mailbox
+const WATCH = 60 * 86400000; // look for replies to emails sent in the last 60 days
+
+export function createHandler({ db, send, readMail, parse, keepCopy, check, checkCopy, userOf, ready, mailbox, now = () => Date.now(), log = console.error }) {
   const done = (row, copied) => ({ status: 'sent', to: row.to_email, at: row.sent_at, copied });
   const UNSURE = 'The connection dropped while sending, so the email may or may not have gone. Look in the Sent folder of ' + mailbox + ' or ask the client before sending it again.';
 
@@ -66,7 +71,7 @@ export function createHandler({ db, send, keepCopy, check, checkCopy, userOf, re
     const name = String((inv.data.company && inv.data.company.name) || '').replace(/[\r\n"<>]/g, ' ').trim();
     let raw;
     try {
-      raw = await send({ name, to, subject, text, file: inv.invoice_number.replace(/[^\w-]/g, '-') + '.pdf', base64 });
+      raw = await send({ id: idFor(b.sendId, mailbox), name, to, subject, text, file: inv.invoice_number.replace(/[^\w-]/g, '-') + '.pdf', base64 });
     } catch (err) {
       log(err);
       if (!notSent(err)) { await db.update(b.sendId, { status: 'unknown', error: 'Connection dropped' }); throw new UserError(UNSURE, 502, { unsure: true }); }
@@ -91,6 +96,57 @@ export function createHandler({ db, send, keepCopy, check, checkCopy, userOf, re
     return { sending: true, copies: true };
   }
 
+  const rest = (err) => err.refused ? { next_at: new Date(now() + 3600000).toISOString() } : {};
+
+  // The replies to one invoice, read from the mailbox when someone opens it. Nothing of them is stored.
+  async function showReplies(invoiceId) {
+    const CANT = 'The reply could not be opened just now. It is in the inbox of ' + mailbox + '.';
+    if (!ready || Date.parse((await db.lastCheck()).next_at) > now() + 120000) throw new UserError(CANT, 503); // resting after a refused password
+    const sent = (await db.sentSince(new Date(now() - WATCH).toISOString())).filter((e) => e.invoice_id === invoiceId);
+    if (!sent.length) return { replies: [] };
+    const seen = [], since = new Date(Date.parse(sent[0].created_at) - 86400000);
+    let mail;
+    try { mail = await readMail({ since, whole: MAX_REPLY, relevant: (m) => !!matchOf(sent, m, mailbox) }); }
+    catch (err) { log(err); if (err.refused) await db.checked({ failed: true, ...rest(err) }); throw new UserError(CANT, 502); }
+    let room = MAX_REPLY;
+    for (const m of mail.sort((a, b) => b.at.localeCompare(a.at)).slice(0, 10)) {
+      const { email, from } = matchOf(sent, m, mailbox), r = { from, sentTo: email.to_email, at: m.at, spam: !!m.spam, text: '', files: [], others: [], tooBig: false };
+      seen.push(r);
+      if (!m.raw || m.raw.length > room) { r.tooBig = true; continue; }
+      room -= m.raw.length;
+      const got = await parse(Uint8Array.from(m.raw, (c) => c.charCodeAt(0)));
+      r.text = replyText(got);
+      for (const f of got.attachments) {
+        const type = fileType(f.bytes), name = String(f.name || '').replace(/[\u0000-\u001f\u007f/\\\u202a-\u202e\u2066-\u2069]/g, '').slice(0, 100) || 'file';
+        if (type) r.files.push({ name, type, base64: f.base64 }); else r.others.push(name);
+      }
+    }
+    return { replies: seen };
+  }
+
+  // Looks in the mailbox for replies to invoices, and for emails that bounced. Never touches the mails or an invoice's paid mark.
+  async function checkReplies() {
+    if (!ready) return { checkedAt: null };
+    // At most once a minute however many people have the app open, and a refused password isn't tried again for an hour.
+    const last = await db.claimCheck(new Date(now()).toISOString(), new Date(now() + 60000).toISOString());
+    if (!last.claimed) return { checkedAt: last.checked_at, failed: last.failed };
+    try {
+      const sent = await db.sentSince(new Date(now() - WATCH).toISOString());
+      if (sent.length) {
+        const since = new Date(Math.min(...sent.map((e) => Date.parse(e.created_at))) - 86400000);
+        const mail = await readMail({ since, relevant: (m) => Object.keys(findReplies(sent, [m], mailbox)).length > 0 });
+        for (const [id, patch] of Object.entries(findReplies(sent, mail, mailbox))) await db.update(id, patch);
+      }
+      const at = new Date(now()).toISOString();
+      await db.checked({ checked_at: at, failed: false });
+      return { checkedAt: at, failed: false };
+    } catch (err) {
+      log(err);
+      await db.checked({ failed: true, ...rest(err) });
+      return { checkedAt: last.checked_at, failed: true };
+    }
+  }
+
   return async function handle(req) {
     const cors = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'authorization, apikey, content-type, x-client-info', 'Access-Control-Allow-Methods': 'POST, OPTIONS' };
     const reply = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { ...cors, 'Content-Type': 'application/json', 'Cache-Control': 'no-store' } });
@@ -103,6 +159,8 @@ export function createHandler({ db, send, keepCopy, check, checkCopy, userOf, re
       let body; try { body = JSON.parse(await req.text()); } catch (e) { throw new UserError('Bad request.'); }
       if (body && body.action === 'status') return reply({ ready, mailbox });
       if (body && body.action === 'check') return reply(await checkMailbox());
+      if (body && body.action === 'replies') return reply(await checkReplies());
+      if (body && body.action === 'reply') return reply(await showReplies(String(body.invoiceId || '')));
       if (body && body.action === 'send') return reply(await sendInvoice(body, user));
       throw new UserError('Unknown action.');
     } catch (err) {

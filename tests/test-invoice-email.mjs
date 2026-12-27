@@ -1,6 +1,7 @@
 // Run: node tests/test-invoice-email.mjs   (the rules for emailing an invoice, with a pretend mail server)
 import assert from 'node:assert';
 import { readFileSync } from 'node:fs';
+import { fileType, findReplies, hasFile, idFor, replyText } from '../supabase/functions/invoice-email/replies.js';
 import { createHandler, notSent } from '../supabase/functions/invoice-email/handler.js';
 
 const ID = (n) => '11111111-1111-4111-8111-' + String(n).padStart(12, '0'), PDF = Buffer.from('%PDF-1.7 test').toString('base64');
@@ -52,6 +53,46 @@ w = world(); w.inv.billing = false; assert.strictEqual((await w.mail()).code, 40
 w = world(); await w.mail({ subject: 'A\r\nBcc: b@example.com' }); assert.strictEqual(w.sent[0].subject, 'A Bcc: b@example.com');
 w = world(); for (let i = 0; i < 100; i++) w.rows.push({ id: ID(100 + i), invoice_id: 'other', status: 'sent' }); assert.strictEqual((await w.mail()).code, 429);
 for (const [e, v] of [[{ code: 'ECONNECTION', early: true }, true], [{ code: 'EENVELOPE', responseCode: 550 }, true], [{ responseCode: 554 }, true], [{ code: 'ETIMEDOUT', command: 'CONN', early: false }, false], [{}, false]]) assert.strictEqual(notSent(e), v);
+// replies: which mails count, and for which invoice
+const ME = 'billing@example.com', E = (n, o = {}) => ({ id: ID(n), invoice_id: 'i' + n, number: 'INV-20261228-00' + n, to_email: 'Guest@example.com', created_at: '2026-12-28T05:00:00Z', ...o });
+const M = (head, o = {}) => ({ at: '2026-12-28T06:00:00.000Z', head: head.replace(/\n/g, '\r\n'), ...o }), both = [E(1), E(2)];
+const found = (m, sent = both) => findReplies(sent, [].concat(m), ME), re = (n) => 'In-Reply-To: ' + idFor(ID(n), ME) + '\n';
+assert.deepStrictEqual(found(M('From: "A, <x@y.com> B" <Guest@Example.com>\nSubject: ok\n' + re(2), { file: true })), { [ID(2)]: { replied_at: '2026-12-28T06:00:00.000Z', reply_from: 'guest@example.com', reply_file: true, reply_spam: false } });
+assert.strictEqual(found(M('From: wife@example.com\nReferences: <a@b>\n ' + idFor(ID(1), ME) + ' <c@d>\n'))[ID(1)].reply_from, 'wife@example.com');
+const subj = (s, from = 'guest@example.com', o) => Object.keys(found(M('From: ' + from + '\nSubject: ' + s + '\n', o)));
+assert.deepStrictEqual(subj('Re: Invoice INV-20261228-001 from Horeb Tours'), [ID(1)]);
+assert.deepStrictEqual(subj('=?UTF-8?B?' + Buffer.from('ഉത്തരം: INV-20261228-002').toString('base64') + '?='), [ID(2)]);
+assert.deepStrictEqual(subj('INV-20261228-0012'), []); assert.deepStrictEqual(subj('XINV-20261228-001'), []); assert.deepStrictEqual(subj('hello'), []);
+assert.deepStrictEqual(subj('Re: INV-20261228-001', 'other@example.com'), []); assert.deepStrictEqual(subj('Re: INV-20261228-001', 'guest@example.com', { at: '2026-12-28T04:00:00.000Z' }), []);
+for (const h of ['Auto-Submitted: auto-replied\n', 'X-Autoreply: yes\n', 'Precedence: bulk\n', 'Subject: Automatic reply: INV-20261228-001\n', 'Subject: Out of Office\n']) assert.deepStrictEqual(found(M('From: guest@example.com\n' + h + re(1))), {}, h);
+assert.deepStrictEqual(found(M('From: ' + ME + '\n' + re(1))), {}); assert.ok(found(M('From: guest@example.com\nAuto-Submitted: no\n' + re(1)))[ID(1)]);
+const dsn = 'From: Mail Delivery System <MAILER-DAEMON@mx.example.com>\nAuto-Submitted: auto-replied\nContent-Type: multipart/report; report-type=delivery-status\n';
+assert.deepStrictEqual(found(M(dsn, { body: 'Action: failed\r\nMessage-ID: ' + idFor(ID(1), ME) })), { [ID(1)]: { bounced_at: '2026-12-28T06:00:00.000Z' } });
+assert.deepStrictEqual(found(M(dsn, { body: 'Action: delayed\r\nMessage-ID: ' + idFor(ID(1), ME) })), {}); assert.deepStrictEqual(found(M(dsn, { body: 'Action: failed' })), {});
+// the latest reply wins, an old one changes nothing, and a file in either is remembered
+const later = M('From: guest@example.com\n' + re(1), { at: '2026-12-28T07:00:00.000Z' }), first = M('From: guest@example.com\n' + re(1), { file: true });
+let p = found([later, first])[ID(1)]; assert(p.replied_at === later.at && p.reply_file); assert.deepStrictEqual(found([later, first], [E(1, p)]), {});
+// what is shown of a reply
+assert.strictEqual(replyText({ text: 'Paid!\r\n\r\nOn Mon, 28 Dec 2026 at 10:00, Horeb Tours <billing@example.com>\r\nwrote:\r\n> Dear guest' }), 'Paid!');
+assert.strictEqual(replyText({ text: 'Done\n\n________________________________\nFrom: Horeb Tours\nSent: Monday' }), 'Done'); assert.strictEqual(replyText({ text: 'On Monday I paid.\nThanks' }), 'On Monday I paid.\nThanks');
+assert.strictEqual(replyText({ html: '<style>p{}</style><p>Hi &amp; <b>thanks</b> &#8377;5 &lt;script&gt;</p><div>Bye</div><blockquote>Dear guest</blockquote>' }), 'Hi & thanks ₹5 <script>\nBye'); assert.strictEqual(replyText({ text: '> Dear guest' }), '');
+assert.strictEqual(fileType(Buffer.from('%PDF-1.7')), 'application/pdf'); assert.strictEqual(fileType(Uint8Array.from([255, 216, 255, 224])), 'image/jpeg'); assert.strictEqual(fileType(Buffer.from('<svg onload=x>')), null); assert.strictEqual(fileType(Buffer.from('<html>')), null);
+const leaf = (t, s, size, d) => [t, s, null, null, null, 'BASE64', String(size), null, d ? [d, null] : null];
+assert(hasFile([leaf('TEXT', 'PLAIN', 9), leaf('IMAGE', 'JPEG', 90000, 'inline'), 'MIXED']) && hasFile([leaf('application', 'pdf', 9)]) && !hasFile([leaf('TEXT', 'PLAIN', 9), leaf('IMAGE', 'PNG', 4000, 'inline'), 'RELATED']));
+// checking: once a minute, never touching sending, and resting after a refused password
+{
+  const row = { next_at: '2026-12-28T00:00:00Z', checked_at: null, failed: false }, rows = [E(1)]; let reads = 0, fail = null, mail = [first], user = { id: 'u' }, now = Date.parse('2026-12-28T08:00:00Z');
+  const db = { claimCheck: async (n, next) => { const claimed = Date.parse(row.next_at) <= Date.parse(n); if (claimed) row.next_at = next; return { ...row, claimed }; }, checked: async (x) => Object.assign(row, x), lastCheck: async () => row, sentSince: async () => rows, update: async (i, x) => Object.assign(rows.find((r) => r.id === i), x) };
+  const h = createHandler({ db, mailbox: ME, ready: true, now: () => now, log: () => {}, userOf: async () => user, readMail: async (o) => { reads++; if (fail) throw fail; return mail.filter(o.relevant).map((m) => (o.whole ? { ...m, raw: 'raw' } : m)); },
+    parse: async () => ({ text: 'Paid', attachments: [{ name: '../a\u202e.png', bytes: Uint8Array.from([137, 80, 78, 71]), base64: 'iVBORw==' }, { name: 'x.html', bytes: Buffer.from('<html>'), base64: 'x' }] }) });
+  const ask = async (action, o = {}) => { const r = await h(new Request('http://x', { method: 'POST', body: JSON.stringify({ action, ...o }) })); return { code: r.status, ...(await r.json()) }; };
+  let r = await ask('replies'); assert(r.failed === false && rows[0].replied_at === first.at && !('paid' in rows[0])); await ask('replies'); assert.strictEqual(reads, 1);
+  r = await ask('reply', { invoiceId: 'i1' }); assert.deepStrictEqual([r.replies[0].text, r.replies[0].files, r.replies[0].others, r.replies[0].sentTo], ['Paid', [{ name: '..a.png', type: 'image/png', base64: 'iVBORw==' }], ['x.html'], 'Guest@example.com']);
+  assert.deepStrictEqual((await ask('reply', { invoiceId: 'nope' })).replies, []);
+  now += 61000; fail = Object.assign(new Error('IMAP'), { refused: true }); r = await ask('replies'); assert(r.failed && r.checkedAt); const n = reads;
+  now += 1800000; r = await ask('replies'); assert(r.failed && reads === n); assert.strictEqual((await ask('reply', { invoiceId: 'i1' })).code, 503); assert.strictEqual(reads, n); now += 1900000; fail = null; r = await ask('replies'); assert(r.failed === false);
+  user = null; for (const a of ['replies', 'reply']) assert.strictEqual((await ask(a, { invoiceId: 'i1' })).code, 401);
+}
 // the app's version is the same in every place it's written, or open pages would never update
 const file = (f) => readFileSync(new URL('../invoice/' + f, import.meta.url), 'utf8'), V = JSON.parse(file('version.json')).version;
 assert(file('sw.js').includes("'invoices-v" + V + "'"));

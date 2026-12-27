@@ -1,6 +1,6 @@
 // The invoice as a page: PDF or PNG.
-import { esc, br, money, fmtDate, isLogo } from './shared.js?v=16';
-import { toPaise } from '../supabase/functions/invoice-pay/fees.js?v=16';
+import { esc, br, money, fmtDate, isLogo } from './shared.js?v=17';
+import { toPaise } from '../supabase/functions/invoice-pay/fees.js?v=17';
 
 function html(v, { logo, payUrl, paid, bank }) {
   const d = v.data, m = (n) => money(toPaise(n), d.currency), block = (t, s) => s ? '<div class="d-block keep"><b>' + t + '</b><p>' + br(s) + '</p></div>' : '';
@@ -16,8 +16,9 @@ function html(v, { logo, payUrl, paid, bank }) {
     '<table class="d-sums keep">' + (d.discount || d.tax ? sum('Subtotal', m(d.subtotal)) : '') + (d.discount ? sum('Discount', '−' + m(d.discount)) : '') +
     (d.tax ? sum(esc(d.taxLabel || 'GST') + ' ' + esc(d.taxRate) + '%', m(d.tax)) : '') + sum('Total', m(d.total), 'grand') + '</table>' +
     (open && payUrl ? '<div class="d-block keep"><b>Pay by card or online</b><p><a data-pay>' + esc(payUrl) + '</a>' + (d.fee && d.fee.cover ? '' : '<br>A payment fee may be added. You see it before you pay.') + '</p></div>' : '') +
-    (rows.length ? '<div class="d-block keep"><b>' + (payUrl ? 'Or pay' : 'Pay') + ' by bank transfer</b><table class="d-bank">' + rows.map((r) => '<tr><td>' + r[0] + '</td><td>' + esc(r[1]) + '</td></tr>').join('') + '</table><p class="d-after">Please add ' + esc(v.invoice_number) + ' as the reference so we know it\'s from you. Once you\'ve made the transfer, just reply to our email with a screenshot. Thank you!</p></div>' : '') +
-    block('Payment details', d.payment) + block('Notes', d.notes) + block('Terms', d.terms);
+    (rows.length ? '<div class="d-block keep"><b>' + (payUrl ? 'Or pay' : 'Pay') + ' by bank transfer</b><table class="d-bank">' + rows.map((r) => '<tr><td>' + r[0] + '</td><td>' + esc(r[1]) + '</td></tr>').join('') + '</table><p class="d-after">Please add ' + esc(v.invoice_number) + ' as the reference so we know it\'s from you. Once you\'ve made the transfer, just reply to our email with a screenshot.</p></div>' : '') +
+    block('Payment details', d.payment) + block('Notes', d.notes) + block('Terms', d.terms) +
+    (v.voided_at ? '' : '<p class="d-end keep">Thank you for booking with us.</p>');
 }
 
 // The PDF library and the invoice's font are big, so they load after the first screen is up (app.js), or when first needed.

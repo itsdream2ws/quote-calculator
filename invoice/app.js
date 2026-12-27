@@ -2,9 +2,9 @@
 // Data lives in Supabase (tables invoices, invoice_settings, invoice_payments).
 // Two kinds of login: the admin does everything; staff make and email invoices. Hiding buttons here is only
 // for tidiness: the database refuses the rest (supabase/invoice-payments.sql).
-import { toPaise, costRate, priceWithFee, received } from '../supabase/functions/invoice-pay/fees.js?v=16';
-import { callServer, esc, money, fmtDate, isLogo, EMAIL_URL, clean, cleanAll } from './shared.js?v=16';
-import { makeInvoice, loadPdf, deliver, download, canShare } from './document.js?v=16';
+import { toPaise, costRate, priceWithFee, received } from '../supabase/functions/invoice-pay/fees.js?v=17';
+import { callServer, esc, money, fmtDate, isLogo, EMAIL_URL, clean, cleanAll } from './shared.js?v=17';
+import { makeInvoice, loadPdf, deliver, download, canShare } from './document.js?v=17';
 
 const $ = (id) => document.getElementById(id);
 const cfg = window.QC_CONFIG;
@@ -222,7 +222,7 @@ async function reload() {
 async function checkPayments(loud) {
   try {
     if (server && server.ready && payments.some((p) => p.status === 'open')) await run('refresh', {});
-    await reload(); if (loud) say('hMsg', 'Up to date.', 'good');
+    await reload(); await askReplies(loud); if (loud) say('hMsg', 'Up to date.', 'good');
   } catch (err) { if (loud) say('hMsg', explain(err), 'err'); }
 }
 $('refreshBtn').addEventListener('click', () => { say('hMsg', 'Checking…'); checkPayments(true); });
@@ -251,6 +251,7 @@ function openDetail(id) {
     (admin && !paid.length && inr && d.fee && d.fee.cover ? '<p class="muted small">Only you see this: your prices come to ' + money(toPaise(d.fee.want)) + ', and you receive about ' + money(received(toPaise(v.total), costRate(d.fee))) + ' if the client pays online (Razorpay fee ' + esc(feeText(d.fee)) + ').</p>' : '') +
     paid.map((p) => paidLine(p, v)).join('') +
     emailedLine(v) +
+    (lastReply(v.id) ? '<div id="reply"><p class="muted small">Opening the reply…</p></div>' + (s === 'Unpaid' ? '<p class="muted small">A reply isn\'t proof of payment. Check that the money is in your bank account.</p>' : '') : '') +
     (v.bank_paid_at ? '<div class="note good"><b>Paid by bank transfer.</b> Marked on ' + esc(fmtDate(v.bank_paid_at)) + '.</div>' : '') +
     (paid.length + (v.bank_paid_at ? 1 : 0) > 1 ? '<p class="note warn">This invoice was paid more than once. Refund the extra payment.</p>' : '') +
     (canPay ? (server && !server.ready ? '<p class="note warn">Razorpay is not connected yet, so clients can\'t pay with the link. Everything else works.</p>' : '') +
@@ -265,6 +266,7 @@ function openDetail(id) {
     (admin && s === 'Unpaid' ? '<button class="btn danger" data-act="void">Cancel invoice</button>' : '') + '</div><p class="msg" id="dMsg" role="status"></p>';
   dlg.dataset.id = id; dlg.dataset.text = text;
   if (!dlg.open) dlg.showModal();
+  showReply(v);
 }
 
 // ---------- emailing an invoice ----------
@@ -276,13 +278,14 @@ const canPost = () => !!(post && post.ready);
 let asking = null;
 const askPost = () => asking || (asking = run('status', {}, EMAIL_URL).catch(() => null).then((r) => { post = r; asking = null; }));
 const lastEmail = (id) => emails.filter((m) => m.invoice_id === id && (m.status === 'sent' || m.status === 'unknown')).sort((a, b) => a.created_at.localeCompare(b.created_at)).pop();
+const lastReply = (id) => emails.filter((m) => m.invoice_id === id && m.replied_at).sort((a, b) => a.replied_at.localeCompare(b.replied_at)).pop();
 const when = (iso) => new Date(iso).toLocaleString('en-GB', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
 const emailedLine = (v) => { const m = lastEmail(v.id);
-  return !m ? '' : m.status === 'sent' ? '<p class="muted small">Emailed to ' + esc(m.to_email) + ' on ' + esc(when(m.sent_at || m.created_at)) + '.</p>'
+  return !m ? '' : m.bounced_at ? '<p class="note warn">The email to ' + esc(m.to_email) + ' was not delivered. Check the address, then send it again.</p>' : m.status === 'sent' ? '<p class="muted small">Emailed to ' + esc(m.to_email) + ' on ' + esc(when(m.sent_at || m.created_at)) + '.</p>'
     : '<p class="note warn">An email to ' + esc(m.to_email) + ' on ' + esc(when(m.created_at)) + ' may not have gone. Check the Sent folder.</p>'; };
 // The same news in one line for the History list, so nobody emails a client twice.
-const mailMark = (v) => { const m = lastEmail(v.id);
-  return !m ? (statusOf(v) === 'Cancelled' ? '' : '<small class="mark">Not emailed yet</small>') : m.status === 'sent' ? '<small class="mark sent">✓ Emailed ' + esc(when(m.sent_at || m.created_at)) + '</small>'
+const mailMark = (v) => { const m = lastEmail(v.id), r = lastReply(v.id);
+  return r ? '<small class="mark sent">↩ Replied ' + esc(when(r.replied_at)) + (r.reply_file ? ', with a file' : '') + '</small>' : m && m.bounced_at ? '<small class="mark unsure">Not delivered. Check the email address</small>' : !m ? (statusOf(v) === 'Cancelled' ? '' : '<small class="mark">Not emailed yet</small>') : m.status === 'sent' ? '<small class="mark sent">✓ Emailed ' + esc(when(m.sent_at || m.created_at)) + '</small>'
     : '<small class="mark unsure">Email may not have gone, check the Sent folder</small>'; };
 const againText = (m) => (m.unsure ? 'An email to ' + m.to + ' may already have gone on ' : 'This invoice was already emailed to ' + m.to + ' on ') + when(m.at) + '. Send it again?';
 const sendLabel = (v) => lastEmail(v.id) ? 'Send again' : 'Send invoice';
@@ -299,6 +302,40 @@ const bodyFor = (v, link) => { const bank = bankReady(profile), due = v.data.due
     bank ? 'Once it\'s done, just reply with a screenshot of the transfer and we\'ll take care of the rest.' : '',
     'If you have any questions, we\'re always happy to help.',
     'Warm regards,\n' + name].filter(Boolean).join('\n\n'); };
+
+// ---------- replies ----------
+// The server looks in the billing mailbox. A reply is never proof of payment, so nothing here marks an invoice as paid.
+let checking = null, askedAt = 0;
+const opened = new Map(); // replies already read, so opening the invoice again is quick
+function askReplies(loud) {
+  if (!user || checking || document.hidden || (!loud && Date.now() - askedAt < 120000)) return checking;
+  askedAt = Date.now();
+  return checking = (async () => {
+    try {
+      const r = await run('replies', {}, EMAIL_URL);
+      emails = await fetchAll('invoice_emails', 'id'); renderList();
+      say('hReplies', r.failed ? 'Replies can\'t be checked right now' + (r.checkedAt ? '. Last checked ' + when(r.checkedAt) : '') + '. Look in the billing inbox.' : r.checkedAt ? 'Replies last checked ' + when(r.checkedAt) + '.' : '');
+    } catch (err) { say('hReplies', 'Replies can\'t be checked right now. Look in the billing inbox.'); }
+    checking = null;
+  })();
+}
+async function showReply(v) {
+  const r = lastReply(v.id), box = $('reply'); if (!r || !box) return;
+  const key = v.id + r.replied_at, here = () => box.isConnected;
+  try {
+    if (!opened.has(key)) opened.set(key, run('reply', { invoiceId: v.id }, EMAIL_URL).then((x) => x.replies.map((p) => ({ ...p, files: p.files.map(({ name, type, base64 }) =>
+      ({ name, type, url: URL.createObjectURL(new Blob([Uint8Array.from(atob(base64), (c) => c.charCodeAt(0))], { type })) })) }))));
+    const all = await opened.get(key); if (!here()) return;
+    box.innerHTML = all.map(replyCard).join('') || '<p class="note">The reply is no longer in the billing inbox. It may have been moved or deleted.</p>';
+  } catch (err) { opened.delete(key); if (here()) box.innerHTML = '<p class="note warn">' + esc(explain(err)) + '</p>'; }
+}
+// What the client wrote is shown as plain text. Their files are only ever pictures or PDFs, checked by the server.
+const replyCard = (p) => '<div class="reply"><p><b>Reply from ' + esc(p.from) + '</b><br><span class="muted small">' + esc(when(p.at)) + (p.spam ? ', found in the Spam folder' : '') + '</span></p>' +
+  (p.from !== p.sentTo.toLowerCase() ? '<p class="note warn">This came from a different address. You sent the invoice to ' + esc(p.sentTo) + '. Make sure it is really your client.</p>' : '') +
+  (p.tooBig ? '<p class="muted">This reply is too big to show here. Open it in the billing inbox.</p>' : p.text ? '<p class="words">' + esc(p.text) + '</p>' : p.files.length || p.others.length ? '' : '<p class="muted">No message.</p>') +
+  p.files.map((f) => '<a href="' + f.url + '" target="_blank" rel="noopener">' + (f.type === 'application/pdf' ? 'Open ' + esc(f.name) : '<img src="' + f.url + '" alt="' + esc(f.name) + '">') + '</a>').join('') +
+  (p.others.length ? '<p class="muted small">Also attached, open in the billing inbox: ' + esc(p.others.join(', ')) + '</p>' : '') + '</div>';
+
 async function openMail(v) {
   // Sending may only have been unreachable when the app started, so ask again before falling back.
   if (!canPost()) { say('dMsg', 'One moment…'); await askPost(); if (!dlg.open || dlg.dataset.id !== v.id) return; }
@@ -367,7 +404,7 @@ async function sendMail() {
   const to = $('mTo').value.trim(), subject = $('mSubject').value.trim(), text = $('mBody').value;
   if (!/^[^\s@,?&]+@[^\s@,?&]+\.[^\s@,?&]+$/.test(to)) { say('dMsg', 'Enter the client\'s email address.', 'err'); return $('mTo').focus(); }
   const before = lastEmail(mail.v.id);
-  if (before && !confirm(againText({ to: before.to_email, at: before.sent_at || before.created_at, unsure: before.status === 'unknown' }))) return;
+  if (before && !before.bounced_at && !confirm(againText({ to: before.to_email, at: before.sent_at || before.created_at, unsure: before.status === 'unknown' }))) return;
   if (canShare(mail.file)) {
     navigator.clipboard && navigator.clipboard.writeText(to).catch(() => {}); // a share sheet can't fill in "To"
     if (await deliver(mail.file, { title: subject, text })) say('dMsg', 'Choose your email app, then paste ' + to + ' into To. The address is copied.', 'good');
@@ -404,7 +441,7 @@ dlg.addEventListener('click', async (e) => {
   if (act === 'mail') return openMail(v);
   if (act === 'back') return openDetail(v.id);
   if (act === 'send') return sendMail();
-  if (act === 'post') return postMail(false);
+  if (act === 'post') return postMail(!!(lastEmail(v.id) || {}).bounced_at); // it never arrived, so there is nothing to warn about
   if (act === 'copytext') {
     try { await navigator.clipboard.writeText($('mBody').value); say('dMsg', 'Message copied.', 'good'); } catch (err) { $('mBody').select(); say('dMsg', 'Press copy on your keyboard.'); }
     return;
@@ -554,7 +591,7 @@ async function start(u) {
   if (!CARDS) document.querySelectorAll('.rzp').forEach((e) => { e.hidden = true; });
   profile = await withDefaults((p && p.data) || {});
   if (CARDS) server = await run('status', {}).catch(() => null);
-  askPost(); // not waited for: the first screen doesn't need it
+  askReplies(); askPost(); // not waited for: the first screen doesn't need it
   try { draft = JSON.parse(localStorage.getItem(DRAFT)); } catch (e) { draft = null; }
   if (!draft || !Array.isArray(draft.items) || !draft.items.length || typeof draft.cover !== 'boolean') draft = blank();
   $('splash').hidden = true; $('login').classList.add('hidden'); $('app').classList.remove('hidden');
@@ -588,7 +625,7 @@ async function checkVersion() {
 $('updateBtn').addEventListener('click', () => location.reload());
 document.addEventListener('visibilitychange', () => { if (!document.hidden) checkVersion(); });
 window.addEventListener('focus', checkVersion);
-setInterval(checkVersion, 5 * 60000);
+setInterval(() => { checkVersion(); if (user) askReplies(); }, 5 * 60000);
 (async () => {
   const { data } = await sb.auth.getSession();
   if (data.session) { try { return await start(data.session.user); } catch (err) { say('loginMsg', explain(err), 'err'); } }

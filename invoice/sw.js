@@ -1,6 +1,6 @@
 // Lets phones and laptops install the app, and opens it when the connection is poor.
 // Asks the server first, past the browser's own 10 minute copy (files with ?v= get a new address instead). Invoices are never stored here.
-const CACHE = 'invoices-v16';
+const CACHE = 'invoices-v17';
 self.addEventListener('install', () => self.skipWaiting());
 // Copies of the app from before version 14 couldn't update themselves, so any that are still open are reloaded once.
 self.addEventListener('activate', (e) => e.waitUntil((async () => {
