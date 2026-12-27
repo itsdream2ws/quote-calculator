@@ -22,9 +22,11 @@ const db = {
   invoicesWithOpenOrders: async () => [...new Set(ok(await sb.from('invoice_payments').select('invoice_id').eq('status', 'open').order('created_at', { ascending: false }).limit(30)).map((r: { invoice_id: string }) => r.invoice_id))],
   addPayment: async (row: object) => ok(await sb.from('invoice_payments').insert(row).select().single()),
   updatePayment: async (id: string, patch: object) => ok(await sb.from('invoice_payments').update(patch).eq('id', id).select().single()),
-  logo: async (userId: string | null) => {
-    if (!userId) return '';
-    const row = ok(await sb.from('agent_profiles').select('data').eq('user_id', userId).maybeSingle());
+  // Invoices made in the invoice app use its settings; the quote site's use the logo of the agent who made them.
+  // deno-lint-ignore no-explicit-any
+  logo: async (inv: any) => {
+    if (!inv.data.fee && !inv.created_by) return '';
+    const row = ok(await (inv.data.fee ? sb.from('invoice_settings').select('data').eq('id', 1) : sb.from('agent_profiles').select('data').eq('user_id', inv.created_by)).maybeSingle());
     return (row && row.data && row.data.logo) || '';
   }
 };

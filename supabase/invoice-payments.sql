@@ -98,3 +98,85 @@ grant update (fee_percent, gst_percent, pass_on, enabled) on public.payment_meth
 -- The edge function's own access.
 grant select on public.invoices, public.agent_profiles, public.payment_methods to service_role;
 grant select, insert, update on public.invoice_payments to service_role;
+
+-- ---------------------------------------------------------------------------
+-- Two kinds of login for the invoice app. Admins do everything. Everyone else can make, view, correct and
+-- email invoices, but can't change the business or bank details, mark invoices paid, cancel or delete them.
+-- These rules hold in the database, so they don't depend on which buttons a page shows.
+-- Admins are listed here by hand; nobody can add themselves:
+--   insert into public.invoice_admins select id from auth.users where email = 'horeb@agents.local';
+create table public.invoice_admins (user_id uuid primary key references auth.users (id) on delete cascade);
+alter table public.invoice_admins enable row level security; -- and no policies: the browser can't read or write it
+revoke all on public.invoice_admins from anon, authenticated;
+
+create or replace function public.is_invoice_admin()
+returns boolean
+language sql stable security definer
+set search_path = ''
+as $$
+  select public.is_staff() and exists (select 1 from public.invoice_admins a where a.user_id = auth.uid())
+$$;
+revoke execute on function public.is_invoice_admin() from anon, public;
+grant execute on function public.is_invoice_admin() to authenticated;
+
+-- The invoice app's settings: one row shared by every login (business, logo, bank details, fee).
+create table public.invoice_settings (
+  id         smallint primary key default 1 check (id = 1),
+  data       jsonb not null default '{}'::jsonb,
+  updated_at timestamptz not null default now()
+);
+create trigger invoice_settings_touch before update on public.invoice_settings for each row execute function public.touch_updated_at();
+alter table public.invoice_settings enable row level security;
+create policy "staff read" on public.invoice_settings for select to authenticated using ((select public.is_staff()));
+create policy "admin insert" on public.invoice_settings for insert to authenticated with check ((select public.is_invoice_admin()));
+create policy "admin update" on public.invoice_settings for update to authenticated using ((select public.is_invoice_admin())) with check ((select public.is_invoice_admin()));
+revoke all on public.invoice_settings from anon, authenticated;
+grant select, insert, update on public.invoice_settings to authenticated;
+grant select on public.invoice_settings to service_role;
+
+drop policy "staff update" on public.payment_methods;
+create policy "admin update" on public.payment_methods for update to authenticated using ((select public.is_invoice_admin())) with check ((select public.is_invoice_admin()));
+
+-- `billing` marks invoices made in the invoice app. The quote site's own proforma invoices keep working as before.
+alter table public.invoices add column billing boolean not null default false;
+create or replace function public.guard_invoice()
+returns trigger
+language plpgsql security definer
+set search_path = ''
+as $$
+declare
+  free boolean := auth.uid() is null or public.is_invoice_admin(); -- no login at all: the SQL editor
+  s jsonb;
+begin
+  if tg_op = 'DELETE' then
+    if not free and (old.billing or old.bank_paid_at is not null) then raise exception 'Only the admin login can delete this invoice.'; end if;
+    return old;
+  end if;
+  if tg_op = 'INSERT' then
+    new.billing := new.data ? 'fee';
+    if not free then
+      if new.bank_paid_at is not null or new.voided_at is not null then raise exception 'Only the admin login can do this.'; end if;
+      if new.billing then -- the business and payment text always come from the admin's settings
+        select data into s from public.invoice_settings where id = 1;
+        new.data := new.data || jsonb_build_object('payment', coalesce(s ->> 'payment', ''), 'terms', coalesce(s ->> 'terms', ''),
+          'company', jsonb_build_object('name', coalesce(s ->> 'companyName', ''),
+            'details', concat_ws(E'\n', nullif(s ->> 'companyDetails', ''), 'GSTIN ' || nullif(s ->> 'gstin', ''))));
+      end if;
+    end if;
+    return new;
+  end if;
+  new.billing := old.billing;
+  if not free then
+    if new.bank_paid_at is distinct from old.bank_paid_at then raise exception 'Only the admin login can mark an invoice as paid.'; end if;
+    if new.voided_at is distinct from old.voided_at then raise exception 'Only the admin login can cancel an invoice.'; end if;
+    if old.bank_paid_at is not null then raise exception 'This invoice is marked as paid, so it cannot be changed.'; end if;
+    if old.billing then
+      new.data := new.data || jsonb_build_object('payment', old.data -> 'payment', 'terms', old.data -> 'terms', 'company', old.data -> 'company');
+    end if;
+  end if;
+  return new;
+end
+$$;
+revoke execute on function public.guard_invoice() from anon, authenticated, public;
+create trigger invoices_guard before insert or update or delete on public.invoices for each row execute function public.guard_invoice();
+revoke truncate on public.invoices from authenticated;

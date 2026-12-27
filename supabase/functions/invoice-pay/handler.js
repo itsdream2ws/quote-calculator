@@ -85,7 +85,7 @@ export function createHandler({ db, rzp, isStaff, webhookSecret, now = () => Dat
     return {
       invoice: { number: inv.invoice_number, date: d.date, client: inv.client_name, currency: d.currency, total: base,
         items: (d.items || []).map((l) => ({ description: l.description, qty: l.qty, amount: toPaise(l.amount) })) },
-      company: { name: (d.company && d.company.name) || '', logo: await db.logo(inv.created_by) },
+      company: { name: (d.company && d.company.name) || '', logo: await db.logo(inv) },
       paid: paidView(list.find(counts), inv), blocked: blocked(inv), ready: rzp.ready, testMode: rzp.ready && testMode(),
       extra: !(d.fee && d.fee.cover) // Razorpay may add its charge on top at checkout
     };

@@ -1,5 +1,7 @@
 // The invoice app: make an invoice with Razorpay's fee built into the prices, save, share, look back.
-// Data lives in Supabase (tables invoices, agent_profiles, invoice_payments).
+// Data lives in Supabase (tables invoices, invoice_settings, invoice_payments).
+// Two kinds of login: the admin does everything; staff make and email invoices. Hiding buttons here is only
+// for tidiness: the database refuses the rest (supabase/invoice-payments.sql).
 import { toPaise, costRate, priceWithFee, received } from '../supabase/functions/invoice-pay/fees.js';
 import { callServer, esc, money, fmtDate, isLogo } from './shared.js';
 import { makeInvoice, deliver, download, canShare } from './document.js';
@@ -9,7 +11,7 @@ const cfg = window.QC_CONFIG;
 const sb = window.supabase.createClient(cfg.supabaseUrl, cfg.supabaseKey, { auth: { storageKey: 'inv.auth', detectSessionInUrl: false } });
 const DRAFT = 'inv.draft';
 
-let user = null, invoices = [], payments = [], profile = {}, server = null;
+let user = null, admin = false, invoices = [], payments = [], profile = {}, server = null;
 let draft = null, saving = false;
 
 // ---------- small things ----------
@@ -21,7 +23,8 @@ function toast(t) { $('toast').textContent = t; $('toast').classList.add('show')
 function explain(err) {
   const m = (err && err.message) || String(err);
   if (/fetch|network|load failed/i.test(m)) return 'No connection. Check the internet and try again.';
-  if (/jwt|permission denied|row-level/i.test(m)) return 'You have been logged out. Reload the page and log in again.';
+  if (/row-level/i.test(m)) return 'Only the admin login can do this.';
+  if (/jwt|permission denied/i.test(m)) return 'You have been logged out. Reload the page and log in again.';
   return m;
 }
 const ok = ({ data, error }) => { if (error) throw error; return data; };
@@ -135,6 +138,7 @@ function nextNumber(date) {
 $('saveBtn').addEventListener('click', async () => {
   if (saving) return;
   clearErrors();
+  if (!profile.companyName && !admin) return say('saveMsg', 'Ask the admin to add the business details in Settings first.', 'err');
   if (!profile.companyName) { show('settings'); say('bizMsg', 'Add your business name first. It goes on every invoice.', 'err'); $('sName').focus(); return; }
   const errs = validate(draft);
   if (errs.length) { say('saveMsg', errs[0][1], 'err'); errs[0][0].focus(); return; }
@@ -221,7 +225,7 @@ function paidLine(p, v) {
   const want = v.data.fee ? toPaise(v.data.fee.want) : null, sent = p.paid_paise || p.total_paise, got = sent - p.razorpay_fee_paise;
   const how = p.paid_method === 'card' ? [p.international ? 'international' : '', p.card_network || '', p.card_type || '', 'card'].filter(Boolean).join(' ') : NAMES[p.paid_method] || p.paid_method || 'Razorpay';
   return '<div class="note good"><b>Paid ' + money(p.total_paise) + '</b> by ' + esc(how) + ' on ' + esc(fmtDate(p.paid_at)) + (p.test_mode ? ' (test payment)' : '') +
-    (p.razorpay_fee_paise != null ? '<br>Razorpay kept ' + money(p.razorpay_fee_paise) + ', so you get ' + money(got) + '.' + (sent > p.total_paise ? ' The client paid ' + money(sent) + ' with the fee.' : '') + (want && v.data.fee.cover ? ' Your prices came to ' + money(want) + '.' : '') : '') +
+    (admin && p.razorpay_fee_paise != null ? '<br>Razorpay kept ' + money(p.razorpay_fee_paise) + ', so you get ' + money(got) + '.' + (sent > p.total_paise ? ' The client paid ' + money(sent) + ' with the fee.' : '') + (want && v.data.fee.cover ? ' Your prices came to ' + money(want) + '.' : '') : '') +
     (p.total_paise !== toPaise(v.total) ? '<br><b>The invoice is now ' + money(toPaise(v.total)) + '.</b> The client paid an earlier amount.' : '') +
     (p.payment_id ? '<br><small>' + esc(p.payment_id) + '</small>' : '') + '</div>';
 }
@@ -234,20 +238,20 @@ function openDetail(id) {
     '<p><b>' + esc(v.client_name) + '</b><br><span class="muted">' + esc(fmtDate(v.invoice_date)) + '</span></p>' +
     '<ul class="lines">' + (d.items || []).map((l) => '<li><span>' + esc(l.description) + (Number(l.qty) !== 1 ? ' × ' + esc(l.qty) : '') + '</span><span>' + money(toPaise(l.amount), d.currency) + '</span></li>').join('') + '</ul>' +
     '<div class="big"><span>Total</span><b>' + money(toPaise(v.total), d.currency) + '</b></div>' +
-    (!paid.length && inr && d.fee && d.fee.cover ? '<p class="muted small">Only you see this: your prices come to ' + money(toPaise(d.fee.want)) + ', and you receive about ' + money(received(toPaise(v.total), costRate(d.fee))) + ' if the client pays online (Razorpay fee ' + esc(feeText(d.fee)) + ').</p>' : '') +
+    (admin && !paid.length && inr && d.fee && d.fee.cover ? '<p class="muted small">Only you see this: your prices come to ' + money(toPaise(d.fee.want)) + ', and you receive about ' + money(received(toPaise(v.total), costRate(d.fee))) + ' if the client pays online (Razorpay fee ' + esc(feeText(d.fee)) + ').</p>' : '') +
     paid.map((p) => paidLine(p, v)).join('') +
     (v.bank_paid_at ? '<div class="note good"><b>Paid by bank transfer.</b> Marked on ' + esc(fmtDate(v.bank_paid_at)) + '.</div>' : '') +
     (paid.length + (v.bank_paid_at ? 1 : 0) > 1 ? '<p class="note warn">This invoice was paid more than once. Refund the extra payment.</p>' : '') +
     (canPay ? (server && !server.ready ? '<p class="note warn">Razorpay is not connected yet, so clients can\'t pay with the link. Everything else works.</p>' : '') +
       (server && server.testMode ? '<p class="muted small">Card payment is in test mode, so the invoice asks for a bank transfer.</p>' : '') +
-      (noWayToPay(v, wantsLink()) ? '<p class="note warn">' + NO_WAY + '</p>' : '') +
+      (noWayToPay(v, wantsLink()) ? '<p class="note warn">' + noWayText() + '</p>' : '') +
       '<div class="acts"><button class="btn primary" data-act="mail">Email invoice</button>' + (linkWorks() ? '<button class="btn" data-act="share">Share payment link</button>' +
       '<a class="btn" target="_blank" rel="noopener" href="https://wa.me/' + phone + '?text=' + encodeURIComponent(text) + '">Send on WhatsApp</a>' : '') +
       '<a class="btn" target="_blank" rel="noopener" href="' + esc(payUrl(v)) + '">See what the client sees</a></div>' : '') +
     '<div class="acts"><button class="btn" data-act="pdf">PDF</button><button class="btn" data-act="png">Image (PNG)</button><button class="btn" data-act="copy">Copy as new</button>' +
-    (s === 'Unpaid' ? '<button class="btn" data-act="bankpaid">Mark as paid</button>' : v.bank_paid_at ? '<button class="btn" data-act="bankundo">Undo paid</button>' : '') +
+    (!admin ? '' : s === 'Unpaid' ? '<button class="btn" data-act="bankpaid">Mark as paid</button>' : v.bank_paid_at ? '<button class="btn" data-act="bankundo">Undo paid</button>' : '') +
     (s === 'Unpaid' && inr ? '<button class="btn" data-act="edit">Edit</button>' : '') +
-    (s === 'Unpaid' ? '<button class="btn danger" data-act="void">Cancel invoice</button>' : '') + '</div><p class="msg" id="dMsg" role="status"></p>';
+    (admin && s === 'Unpaid' ? '<button class="btn danger" data-act="void">Cancel invoice</button>' : '') + '</div><p class="msg" id="dMsg" role="status"></p>';
   dlg.dataset.id = id; dlg.dataset.text = text;
   if (!dlg.open) dlg.showModal();
 }
@@ -258,7 +262,7 @@ let mail = null;
 const linkPart = (v) => 'You can pay securely by card here:\n' + payUrl(v);
 // Until the payment link is switched on in Settings, bank transfer is the only way to pay.
 const noWayToPay = (v, link) => statusOf(v) === 'Unpaid' && !link && !bankReady(profile) && !v.data.payment;
-const NO_WAY = 'This invoice doesn\'t tell the client how to pay. Add your bank transfer details in Settings first.';
+const noWayText = () => 'This invoice doesn\'t tell the client how to pay. ' + (admin ? 'Add your bank transfer details in Settings first.' : 'Ask the admin to add the bank transfer details in Settings.');
 const bodyFor = (v, link) => ['Hello ' + v.client_name + ',',
   'Please find attached invoice ' + v.invoice_number + ' for ' + money(toPaise(v.total), v.data.currency) + (v.data.dueDate ? ', due by ' + fmtDate(v.data.dueDate) : '') + '.',
   link ? linkPart(v) : '',
@@ -272,7 +276,7 @@ function openMail(v) {
     '<label>Subject<input id="mSubject" value="' + esc('Invoice ' + v.invoice_number + ' from ' + v.data.company.name) + '"></label>' +
     '<label>Message<textarea id="mBody" rows="11">' + esc(bodyFor(v, link)) + '</textarea></label>' +
     (linkWorks() ? '<label class="check"><input id="mLink" type="checkbox"' + (link ? ' checked' : '') + '>Include the payment link</label>'
-      : '') + (noWayToPay(v, link) ? '<p class="note warn" id="mWarn">' + NO_WAY + '</p>' : '') +
+      : '') + (noWayToPay(v, link) ? '<p class="note warn" id="mWarn">' + noWayText() + '</p>' : '') +
     '<div class="acts"><button class="btn primary" data-act="send" disabled>Making the PDF…</button><button class="btn" data-act="copytext">Copy message</button><button class="btn" data-act="back">Back</button></div>' +
     '<p class="msg" id="dMsg" role="status"></p>';
   dlg.scrollTop = 0;
@@ -368,7 +372,7 @@ dlg.addEventListener('click', async (e) => {
   } catch (err) { say('dMsg', explain(err), 'err'); } finally { b.disabled = false; }
 });
 async function ownerOf(v) {
-  if (!v.created_by || v.created_by === user.id) return profile;
+  if (v.data.fee || !v.created_by) return profile; // made here, not on the quote site
   const r = ok(await sb.from('agent_profiles').select('data').eq('user_id', v.created_by).maybeSingle());
   return (r && r.data) || {};
 }
@@ -393,7 +397,7 @@ const renderLogo = () => { $('logoBox').innerHTML = isLogo(profile.logo) ? '<img
 async function saveProfile(patch, okText, msg = 'bizMsg') {
   const next = { ...profile, ...patch };
   say(msg, 'Saving…');
-  try { ok(await sb.from('agent_profiles').upsert({ user_id: user.id, data: next }, { onConflict: 'user_id' })); profile = next; renderLogo(); say(msg, okText, 'good'); return true; }
+  try { ok(await sb.from('invoice_settings').upsert({ id: 1, data: next }, { onConflict: 'id' })); profile = next; renderLogo(); say(msg, okText, 'good'); return true; }
   catch (err) { say(msg, 'Not saved. ' + explain(err), 'err'); }
 }
 $('bizSave').addEventListener('click', () => {
@@ -443,7 +447,9 @@ $('pwSave').addEventListener('click', async () => {
   if ($('newPw').value.length < 10) return say('pwMsg', 'Use at least 10 characters.', 'err');
   try { ok(await sb.auth.updateUser({ password: $('newPw').value })); $('newPw').value = ''; say('pwMsg', 'Password changed.', 'good'); } catch (err) { say('pwMsg', explain(err), 'err'); }
 });
-$('logout').addEventListener('click', async () => { await sb.auth.signOut({ scope: 'local' }); localStorage.removeItem(DRAFT); location.reload(); });
+const logOut = async () => { await sb.auth.signOut({ scope: 'local' }); localStorage.removeItem(DRAFT); location.reload(); };
+$('logout').addEventListener('click', logOut);
+$('staffOut').addEventListener('click', () => { if (confirm('Log out?')) logOut(); });
 
 // ---------- pages, login, start ----------
 function show(view) {
@@ -457,12 +463,15 @@ document.querySelector('.tabs').addEventListener('click', (e) => { const b = e.t
 
 async function start(u) {
   user = u;
-  const [p] = await Promise.all([sb.from('agent_profiles').select('data').eq('user_id', u.id).maybeSingle().then(ok), reload()]);
+  const [p, isAdmin] = await Promise.all([sb.from('invoice_settings').select('data').eq('id', 1).maybeSingle().then(ok), sb.rpc('is_invoice_admin').then(ok), reload()]);
+  admin = isAdmin === true;
+  document.querySelectorAll('.admin').forEach((e) => { e.hidden = !admin; }); $('staffOut').hidden = admin;
   profile = (p && p.data) || {};
   server = await run('status', {}).catch(() => null);
   try { draft = JSON.parse(localStorage.getItem(DRAFT)); } catch (e) { draft = null; }
   if (!draft || !Array.isArray(draft.items) || !draft.items.length || typeof draft.cover !== 'boolean') draft = blank();
   $('login').classList.add('hidden'); $('app').classList.remove('hidden');
+  if (!admin) draft.cover = false;
   renderForm(); show('edit');
 }
 $('login').addEventListener('submit', async (e) => {
