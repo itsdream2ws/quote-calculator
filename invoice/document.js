@@ -6,7 +6,7 @@ function html(v, { logo, payUrl, paid, bank }) {
   const d = v.data, m = (n) => money(toPaise(n), d.currency), block = (t, s) => s ? '<div class="d-block keep"><b>' + t + '</b><p>' + br(s) + '</p></div>' : '';
   const sum = (k, val, c) => '<tr class="' + (c || '') + '"><td>' + k + '</td><td>' + val + '</td></tr>';
   const open = !paid && !v.voided_at;
-  const rows = open && bank ? [['Account name', bank.bankHolder], ['Bank', bank.bankName], ['Account number', bank.bankAccount], ['SWIFT/BIC', bank.bankSwift], ['IFSC', bank.bankIfsc], ['Reference', v.invoice_number]].filter((r) => r[1]) : [];
+  const rows = open && bank ? [['Account name', bank.bankHolder], ['Bank', bank.bankName], ['Account number', bank.bankAccount], ['IFSC (from India)', bank.bankIfsc], ['SWIFT/BIC (from abroad)', bank.bankSwift], ['Reference', v.invoice_number]].filter((r) => r[1]) : [];
   const contact = [d.billTo.details, d.billTo.phone, d.billTo.email].filter(Boolean).join('\n');
   return '<div class="d-top"><div>' + (isLogo(logo) ? '<img src="' + logo + '" alt="">' : '') + '<h1>' + esc(d.company.name) + '</h1><p>' + br(d.company.details) + '</p></div>' +
     '<div class="d-meta"><h2>' + esc(d.title || 'INVOICE') + '</h2><p>' + esc(v.invoice_number) + '<br>' + esc(fmtDate(d.date)) + (d.dueDate ? '<br><b>Due ' + esc(fmtDate(d.dueDate)) + '</b>' : '') + '</p>' + (v.voided_at ? '<strong>CANCELLED</strong>' : paid ? '<strong class="ok">PAID</strong>' : '') + '</div></div>' +
@@ -16,7 +16,7 @@ function html(v, { logo, payUrl, paid, bank }) {
     '<table class="d-sums keep">' + (d.discount || d.tax ? sum('Subtotal', m(d.subtotal)) : '') + (d.discount ? sum('Discount', '−' + m(d.discount)) : '') +
     (d.tax ? sum(esc(d.taxLabel || 'GST') + ' ' + esc(d.taxRate) + '%', m(d.tax)) : '') + sum('Total', m(d.total), 'grand') + '</table>' +
     (open && payUrl ? '<div class="d-block keep"><b>Pay by card or online</b><p><a data-pay>' + esc(payUrl) + '</a>' + (d.fee && d.fee.cover ? '' : '<br>A payment fee may be added. You see it before you pay.') + '</p></div>' : '') +
-    (rows.length ? '<div class="d-block keep"><b>' + (payUrl ? 'Or pay' : 'Pay') + ' by SWIFT bank transfer</b><p>Please send the total to the account below.</p><table class="d-bank">' + rows.map((r) => '<tr><td>' + r[0] + '</td><td data-copy>' + esc(r[1]) + '</td></tr>').join('') + '</table><p>Use ' + esc(v.invoice_number) + ' as the payment reference. After you pay, please send a screenshot of your SWIFT confirmation as a reply to our email.</p></div>' : '') +
+    (rows.length ? '<div class="d-block keep"><b>' + (payUrl ? 'Or pay' : 'Pay') + ' by bank transfer</b><p>Please send the total to the account below.</p><table class="d-bank">' + rows.map((r) => '<tr><td>' + r[0] + '</td><td data-copy>' + esc(r[1]) + '</td></tr>').join('') + '</table><p>Use ' + esc(v.invoice_number) + ' as the payment reference. After you pay, please send a screenshot of your transfer confirmation as a reply to our email.</p></div>' : '') +
     block('Payment details', d.payment) + block('Notes', d.notes) + block('Terms', d.terms);
 }
 

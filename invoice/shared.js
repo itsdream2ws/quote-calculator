@@ -12,13 +12,14 @@ export function money(paise, currency = 'INR') {
 export const fmtDate = (iso) => iso ? new Date(iso.length === 10 ? iso + 'T00:00:00' : iso).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }) : '';
 export const isLogo = (s) => /^data:image\/(png|jpeg|webp|gif);base64,[a-z0-9+/=]+$/i.test(s || '');
 
-export async function callServer(action, args, accessToken) {
+export const EMAIL_URL = cfg.supabaseUrl + '/functions/v1/invoice-email';
+export async function callServer(action, args, accessToken, url = FN_URL) {
   let r;
   try {
-    r = await fetch(FN_URL, { method: 'POST', body: JSON.stringify({ action, ...args }),
+    r = await fetch(url, { method: 'POST', body: JSON.stringify({ action, ...args }),
       headers: { 'Content-Type': 'application/json', apikey: cfg.supabaseKey, ...(accessToken ? { Authorization: 'Bearer ' + accessToken } : {}) } });
-  } catch (e) { throw new Error('No connection. Check the internet and try again.'); }
+  } catch (e) { throw Object.assign(new Error('No connection. Check the internet and try again.'), { offline: true }); }
   const out = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error(out.error || 'Something went wrong. Please try again.');
+  if (!r.ok) throw Object.assign(new Error(out.error || 'Something went wrong. Please try again.'), out);
   return out;
 }

@@ -190,3 +190,24 @@ revoke truncate on public.invoices from authenticated;
 alter policy "staff full access" on public.invoices
   using (case when billing then (select public.invoice_role()) is not null else (select public.is_staff()) end)
   with check (case when billing then (select public.invoice_role()) is not null else (select public.is_staff()) end);
+
+-- Emails sent by the app (supabase/functions/invoice-email). Written only by that function.
+create table public.invoice_emails (
+  id         uuid primary key,
+  invoice_id text not null references public.invoices (id) on delete cascade,
+  to_email   text not null,
+  subject    text not null,
+  status     text not null default 'sending' check (status in ('sending', 'sent', 'failed', 'unknown')),
+  error      text,
+  sent_by    uuid references auth.users (id) on delete set null,
+  created_at timestamptz not null default now(),
+  sent_at    timestamptz
+);
+create index invoice_emails_invoice_id_idx on public.invoice_emails (invoice_id);
+create index invoice_emails_created_at_idx on public.invoice_emails (created_at);
+create unique index invoice_emails_one_at_a_time on public.invoice_emails (invoice_id) where status = 'sending';
+alter table public.invoice_emails enable row level security;
+create policy "invoice app read" on public.invoice_emails for select to authenticated using ((select public.invoice_role()) is not null);
+revoke all on public.invoice_emails from anon, authenticated;
+grant select on public.invoice_emails to authenticated;
+grant select, insert, update on public.invoice_emails to service_role;

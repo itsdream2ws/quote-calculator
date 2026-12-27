@@ -101,12 +101,12 @@
       </div>
       <div class="card">
         <h2>Bank transfer details</h2>
-        <p class="muted">Shown on every unpaid invoice, with instructions for paying by SWIFT. Fill these in before you send one.</p>
+        <p class="muted">Shown on every unpaid invoice, so clients in India and abroad can both pay. Fill these in before you send one.</p>
         <label>Account name<input id="sHolder" autocomplete="off"></label>
         <label>Bank and branch<input id="sBank" autocomplete="off"></label>
         <label>Account number<input id="sAccount" autocomplete="off" spellcheck="false"></label>
-        <div class="two"><label>SWIFT/BIC<input id="sSwift" autocomplete="off" autocapitalize="characters" spellcheck="false"></label>
-        <label>IFSC<input id="sIfsc" autocomplete="off" autocapitalize="characters" spellcheck="false"></label></div>
+        <div class="two"><label>IFSC (from India)<input id="sIfsc" autocomplete="off" autocapitalize="characters" spellcheck="false"></label>
+        <label>SWIFT/BIC (from abroad)<input id="sSwift" autocomplete="off" autocapitalize="characters" spellcheck="false"></label></div>
         <button class="btn primary" id="bankSave">Save bank details</button><p class="msg" id="bankMsg" role="status"></p>
       </div>
       <div class="card">

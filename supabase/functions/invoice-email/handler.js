@@ -1,0 +1,114 @@
+// The rules for emailing an invoice, kept free of Supabase and mail server details so they can be tested
+// (tests/test-invoice-email.mjs). index.ts supplies `db`, `send`, `keepCopy` and `userOf`.
+
+export class UserError extends Error {
+  constructor(message, status = 400, extra = {}) { super(message); this.status = status; this.extra = extra; }
+}
+
+const DAY_LIMIT = 100; // the smallest daily limit Hostinger lists for a mailbox
+const MAX_PDF = 8e6;   // bytes
+const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+const ADDRESS = /^[^\s@,;:<>()"\\[\]]+@[a-z0-9-]+(\.[a-z0-9-]+)+$/i;
+
+// Did the mail server certainly not take the message? If the line dropped after the message was handed over, nobody knows.
+// `early` is set by mail.js for anything that goes wrong before the message is offered.
+export const notSent = (err) => !!err && (err.early === true || err.responseCode >= 400);
+
+export function reason(err, mailbox) {
+  if (err.code === 'EAUTH' || err.responseCode === 535) return mailbox + ' refused the password. The admin needs to check BILLING_EMAIL_PASSWORD in Supabase.';
+  if (err.code === 'EENVELOPE') return 'The mail server refused the client\'s address. Check it for typing mistakes.';
+  if (err.responseCode) return 'The mail server refused the email (code ' + err.responseCode + ').';
+  return 'The mail server could not be reached. Try again in a minute.';
+}
+
+export function createHandler({ db, send, keepCopy, check, checkCopy, userOf, ready, mailbox, now = () => Date.now(), log = console.error }) {
+  const done = (row, copied) => ({ status: 'sent', to: row.to_email, at: row.sent_at, copied });
+  const UNSURE = 'The connection dropped while sending, so the email may or may not have gone. Look in the Sent folder of ' + mailbox + ' or ask the client before sending it again.';
+
+  async function sendInvoice(b, user) {
+    if (!ready) throw new UserError('Sending is not switched on yet. The mailbox password has not been added.', 503);
+    if (!UUID.test(b.sendId || '')) throw new UserError('Bad request.');
+    // The same tap arriving twice, or a retry after a lost connection: say what happened the first time.
+    await db.expire(new Date(now() - 180000).toISOString());
+    const replay = (row) => {
+      if (row.invoice_id !== b.invoiceId) throw new UserError('Bad request.');
+      if (row.status === 'sent') return done(row, null);
+      if (row.status === 'sending') throw new UserError('This email is still being sent. Wait a moment, then try again.', 409, { wait: true });
+      if (row.status === 'unknown') throw new UserError(UNSURE, 409, { unsure: true });
+      throw new UserError('That email was not sent. ' + (row.error || ''), 502, { failed: true });
+    };
+    const first = await db.email(b.sendId);
+    if (first) return replay(first);
+
+    const to = String(b.to || '').trim(), subject = String(b.subject || '').replace(/\s+/g, ' ').trim(), text = String(b.text || '').trim();
+    if (to.length > 254 || !ADDRESS.test(to)) throw new UserError('Check the client\'s email address.');
+    if (!subject || subject.length > 200) throw new UserError('Enter a subject of up to 200 characters.');
+    if (!text || text.length > 10000) throw new UserError('Enter a message of up to 10,000 characters.');
+    const base64 = String(b.pdf || '');
+    if (!base64.startsWith('JVBERi') || !/^[A-Za-z0-9+/]+={0,2}$/.test(base64)) throw new UserError('The PDF is missing. Close this and try again.');
+    if (base64.length * 0.75 > MAX_PDF) throw new UserError('The PDF is too big to email.');
+
+    const inv = await db.invoice(String(b.invoiceId || ''));
+    if (!inv || !inv.billing) throw new UserError('That invoice was not found.', 404);
+    if (inv.voided_at) throw new UserError('This invoice has been cancelled.');
+    if (Date.parse(inv.updated_at) !== Date.parse(b.updatedAt)) throw new UserError('This invoice has changed since you opened it. Reload the page, then send it.', 409);
+    const before = await db.lastEmail(inv.id);
+    if (before && !b.again) throw new UserError('This invoice was already emailed.', 409, { already: { to: before.to_email, at: before.sent_at || before.created_at, unsure: before.status === 'unknown' } });
+    if (await db.countSince(new Date(now() - 86400000).toISOString()) >= DAY_LIMIT) throw new UserError('The limit of ' + DAY_LIMIT + ' emails a day is reached. Try again tomorrow.', 429);
+
+    // Written down before sending. The database lets only one email per invoice be on its way at a time.
+    const added = await db.add({ id: b.sendId, invoice_id: inv.id, to_email: to, subject, sent_by: user.id });
+    if (!added) {
+      const row = await db.email(b.sendId);
+      if (row) return replay(row);
+      throw new UserError('This invoice is already being emailed. Wait a moment, then try again.', 409, { wait: true });
+    }
+    const name = String((inv.data.company && inv.data.company.name) || '').replace(/[\r\n"<>]/g, ' ').trim();
+    let raw;
+    try {
+      raw = await send({ name, to, subject, text, file: inv.invoice_number.replace(/[^\w-]/g, '-') + '.pdf', base64 });
+    } catch (err) {
+      log(err);
+      if (!notSent(err)) { await db.update(b.sendId, { status: 'unknown', error: 'Connection dropped' }); throw new UserError(UNSURE, 502, { unsure: true }); }
+      const why = reason(err, mailbox);
+      await db.update(b.sendId, { status: 'failed', error: why });
+      throw new UserError('Not sent. ' + why, 502, { failed: true });
+    }
+    // It has gone. Nothing after this point may make it look as if it failed.
+    let row = { to_email: to, sent_at: new Date(now()).toISOString() };
+    try { row = await db.update(b.sendId, { status: 'sent', sent_at: row.sent_at }); } catch (err) { log(err); }
+    let copied = true;
+    try { await keepCopy(raw); } catch (err) { copied = false; log(err); }
+    return done(row, copied);
+  }
+
+  // Signs in to the mailbox without sending anything.
+  async function checkMailbox() {
+    if (!ready) return { sending: false, copies: false, why: 'The mailbox password has not been added.' };
+    // One failed sign-in is enough: more could lock the mailbox.
+    try { await check(); } catch (err) { log(err); return { sending: false, copies: false, why: reason(err, mailbox) }; }
+    try { await checkCopy(); } catch (err) { log(err); return { sending: true, copies: false }; }
+    return { sending: true, copies: true };
+  }
+
+  return async function handle(req) {
+    const cors = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'authorization, apikey, content-type, x-client-info', 'Access-Control-Allow-Methods': 'POST, OPTIONS' };
+    const reply = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { ...cors, 'Content-Type': 'application/json', 'Cache-Control': 'no-store' } });
+    if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors });
+    if (req.method !== 'POST') return reply({ error: 'Use POST.' }, 405);
+    try {
+      const user = await userOf(req); // before anything else is read: only the invoice app's own logins
+      if (!user) throw new UserError('Log in first.', 401);
+      if (Number(req.headers.get('content-length')) > MAX_PDF * 1.5) throw new UserError('The PDF is too big to email.', 413);
+      let body; try { body = JSON.parse(await req.text()); } catch (e) { throw new UserError('Bad request.'); }
+      if (body && body.action === 'status') return reply({ ready, mailbox });
+      if (body && body.action === 'check') return reply(await checkMailbox());
+      if (body && body.action === 'send') return reply(await sendInvoice(body, user));
+      throw new UserError('Unknown action.');
+    } catch (err) {
+      if (err instanceof UserError) return reply({ error: err.message, ...err.extra }, err.status);
+      log(err);
+      return reply({ error: 'Something went wrong. Please try again.' }, 500);
+    }
+  };
+}
