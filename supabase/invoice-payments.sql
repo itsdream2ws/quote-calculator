@@ -7,7 +7,8 @@ alter table public.invoices
   add column pay_token uuid not null default gen_random_uuid() unique,
   add column voided_at timestamptz;
 
--- What Razorpay charges for each way of paying, and whether that is added to the client's total.
+-- Not in use yet: what Razorpay charges for each way of paying, and whether that is added to the client's total.
+-- For now the fee is built into the invoice prices. This is kept for Razorpay's Dynamic Convenience Fees.
 create table public.payment_methods (
   id          text primary key,
   label       text not null,
@@ -36,19 +37,17 @@ insert into public.payment_methods (id, label, hint, fee_percent, pass_on, enabl
   ('cardless_emi', 'Cardless EMI',                'Pay monthly without a card',                     2,    true,  false, 11),
   ('paylater',     'Pay Later',                   'Buy now, pay later',                             2,    true,  false, 12);
 
--- One row per Razorpay payment link. All money is in paise (1 rupee = 100 paise).
+-- One row per Razorpay order. All money is in paise (1 rupee = 100 paise).
 create table public.invoice_payments (
   id                 uuid primary key default gen_random_uuid(),
   invoice_id         text not null references public.invoices (id) on delete restrict,
-  method             text not null references public.payment_methods (id),
+  method             text references public.payment_methods (id),  -- empty: the client chooses on Razorpay's page
   base_paise         bigint not null check (base_paise > 0),
   fee_paise          bigint not null check (fee_paise >= 0),
   total_paise        bigint not null check (total_paise = base_paise + fee_paise),
   status             text not null default 'creating' check (status in ('creating', 'open', 'paid', 'cancelled', 'expired', 'failed')),
   test_mode          boolean not null,
-  link_id            text unique,
-  link_url           text,
-  expires_at         timestamptz,
+  order_id           text unique,
   payment_id         text,
   paid_method        text,     -- what Razorpay says was used: upi, card, netbanking, wallet
   card_type          text,     -- credit, debit, prepaid

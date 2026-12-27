@@ -1,10 +1,20 @@
-// The fee calculation, shared by the invoice app, the client's payment page and the server.
-// All money is in paise (whole numbers), so there are no rounding surprises.
+// The Razorpay fee sums. All money is in paise (whole numbers), so there are no rounding surprises.
 
 export const toPaise = (rupees) => Math.round(Number(rupees) * 100);
 
 // What Razorpay keeps out of every rupee paid: its fee plus GST on that fee. 2% + 18% GST = 2.36%.
 export const costRate = (m) => (Number(m.fee_percent) / 100) * (1 + Number(m.gst_percent) / 100);
+
+// ---------- in use: the fee is built into the invoice prices ----------
+// Every client pays the same price, whichever way they pay, and never sees a fee.
+
+// The price the client sees for a price you want to keep. Rounded up to a whole rupee, so you never end up short.
+export const priceWithFee = (paise, rate) => paise > 0 && rate > 0 ? Math.ceil(paise / (1 - rate) / 100 - 1e-9) * 100 : paise;
+// What reaches you from a payment, if Razorpay charges this rate.
+export const received = (paise, rate) => paise - Math.round(paise * rate);
+
+// ---------- not in use yet: a separate fee for each way of paying ----------
+// Kept, with the payment_methods table, for when Razorpay turns on Dynamic Convenience Fees.
 
 // Indian rules don't allow the fee to be passed on for UPI or debit cards (the database refuses it too).
 export const NO_FEE = ['upi', 'debit', 'intl_debit', 'emi_debit'];

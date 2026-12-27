@@ -12,9 +12,8 @@ function html(v, { logo, payUrl, paid }) {
     '<table class="d-items"><thead><tr><th>Description</th><th>Qty</th><th>Price</th><th>Amount</th></tr></thead><tbody>' +
     d.items.map((l) => '<tr class="keep"><td>' + br(l.description) + '</td><td>' + esc(l.qty) + '</td><td>' + m(l.unitPrice) + '</td><td>' + m(l.amount) + '</td></tr>').join('') + '</tbody></table>' +
     '<table class="d-sums keep">' + (d.discount || d.tax ? sum('Subtotal', m(d.subtotal)) : '') + (d.discount ? sum('Discount', '−' + m(d.discount)) : '') +
-    (d.tax ? sum(esc(d.taxLabel || 'GST') + ' ' + esc(d.taxRate) + '%', m(d.tax)) : '') + sum('Total', m(d.total), 'grand') +
-    (paid && paid.fee_paise ? sum('Payment fee', money(paid.fee_paise)) + sum('Amount paid', money(paid.total_paise)) : '') + '</table>' +
-    (payUrl ? '<div class="d-block keep"><b>Pay online</b><p><a data-pay>' + esc(payUrl) + '</a><br>UPI and debit cards have no added fee. For other ways to pay, any payment fee is shown before you pay.</p></div>' : '') +
+    (d.tax ? sum(esc(d.taxLabel || 'GST') + ' ' + esc(d.taxRate) + '%', m(d.tax)) : '') + sum('Total', m(d.total), 'grand') + '</table>' +
+    (payUrl ? '<div class="d-block keep"><b>Pay online</b><p><a data-pay>' + esc(payUrl) + '</a><br>UPI, cards, net banking and wallets.</p></div>' : '') +
     block('Bank details', d.payment) + block('Notes', d.notes) + block('Terms', d.terms);
 }
 

@@ -1,6 +1,6 @@
-// The invoice app: make an invoice, see what each way of paying costs, save, share, look back.
-// Data lives in Supabase (tables invoices, agent_profiles, payment_methods, invoice_payments).
-import { quote, toPaise, addedPercent, NO_FEE } from '../supabase/functions/invoice-pay/fees.js';
+// The invoice app: make an invoice with Razorpay's fee built into the prices, save, share, look back.
+// Data lives in Supabase (tables invoices, agent_profiles, invoice_payments).
+import { toPaise, costRate, priceWithFee, received } from '../supabase/functions/invoice-pay/fees.js';
 import { callServer, esc, money, fmtDate, isLogo } from './shared.js';
 import { exportInvoice } from './document.js';
 
@@ -9,7 +9,7 @@ const cfg = window.QC_CONFIG;
 const sb = window.supabase.createClient(cfg.supabaseUrl, cfg.supabaseKey, { auth: { storageKey: 'inv.auth', detectSessionInUrl: false } });
 const DRAFT = 'inv.draft';
 
-let user = null, invoices = [], payments = [], methods = [], profile = {}, server = null;
+let user = null, invoices = [], payments = [], profile = {}, server = null;
 let draft = null, saving = false;
 
 // ---------- small things ----------
@@ -35,18 +35,28 @@ async function fetchAll(table, order) { // Supabase sends at most 1,000 rows at 
 }
 
 // ---------- sums (paise) ----------
-const lineAmount = (l) => { const a = num(l.qty) * num(l.rate); return Number.isFinite(a) ? toPaise(a) : 0; };
+// You type the prices you want to keep. If the invoice covers Razorpay's fee, the client sees slightly
+// higher prices, and nothing on the invoice or payment page mentions a fee.
+// A saved invoice keeps the rate it was made with, so editing it later doesn't move its prices.
+const FEE = { fee_percent: 3, gst_percent: 18 }; // until someone changes it in Settings
+const feeOf = (d) => d.fee || { fee_percent: profile.feePercent == null ? FEE.fee_percent : profile.feePercent, gst_percent: profile.feeGst == null ? FEE.gst_percent : profile.feeGst };
+const feeText = (f) => Number(f.fee_percent) + '%' + (Number(f.gst_percent) ? ' + ' + Number(f.gst_percent) + '% GST' : '');
+const unitPrice = (l, d) => { const p = toPaise(num(l.rate)); return Number.isFinite(p) ? (d.cover ? priceWithFee(p, costRate(feeOf(d))) : p) : 0; };
+const lineAmount = (l, d) => { const a = Math.round(num(l.qty) * unitPrice(l, d)); return Number.isFinite(a) ? a : 0; };
 function sums(d) {
-  const subtotal = d.items.reduce((s, l) => s + lineAmount(l), 0);
-  const discount = Math.max(0, toPaise(num(d.discount) || 0));
-  const tax = Math.round((subtotal - discount) * (num(d.taxRate) || 0) / 100);
-  return { subtotal, discount, tax, total: subtotal - discount + tax };
+  const add = (x) => {
+    const subtotal = d.items.reduce((s, l) => s + lineAmount(l, x), 0), discount = Math.max(0, toPaise(num(d.discount) || 0));
+    const tax = Math.round((subtotal - discount) * (num(d.taxRate) || 0) / 100);
+    return { subtotal, discount, tax, total: subtotal - discount + tax };
+  };
+  const s = add(d);
+  return { ...s, want: add({ ...d, cover: false }).total, get: received(s.total, costRate(feeOf(d))) };
 }
 
 // ---------- invoice form ----------
 const FIELDS = { fClient: 'client', fPhone: 'phone', fEmail: 'email', fDetails: 'details', fDate: 'date', fDiscount: 'discount', fTax: 'taxRate', fNotes: 'notes' };
 const blankItem = () => ({ description: '', qty: '1', rate: '' });
-const blank = () => ({ id: null, client: '', phone: '', email: '', details: '', date: today(), discount: '', taxRate: String((profile.gstin && profile.taxRate) || 0), notes: '', items: [blankItem()] });
+const blank = () => ({ id: null, client: '', phone: '', email: '', details: '', date: today(), discount: '', taxRate: String((profile.gstin && profile.taxRate) || 0), notes: '', cover: true, fee: null, items: [blankItem()] });
 const hasContent = (d) => !!(d.client || d.notes || d.items.some((l) => l.description || l.rate));
 const keepDraft = () => { try { localStorage.setItem(DRAFT, JSON.stringify(draft)); } catch (e) { /* private window */ } };
 
@@ -54,6 +64,7 @@ function renderForm() {
   $('editTitle').textContent = draft.id ? 'Edit ' + draft.number : 'New invoice';
   $('saveBtn').textContent = draft.id ? 'Save changes' : 'Save invoice';
   for (const [id, f] of Object.entries(FIELDS)) $(id).value = draft[f] == null ? '' : draft[f];
+  $('fCover').checked = draft.cover;
   $('taxField').hidden = !profile.gstin;
   if (!profile.gstin) draft.taxRate = '0'; // only a GST registered business may charge GST
   renderItems(); renderSums(); clearErrors(); say('saveMsg', '');
@@ -62,33 +73,29 @@ function renderItems() {
   $('items').innerHTML = draft.items.map((l, i) => '<div class="item" data-i="' + i + '">' +
     '<label class="desc">Description<input data-f="description" value="' + esc(l.description) + '"></label>' +
     '<label>Qty<input data-f="qty" type="number" inputmode="decimal" min="0" step="any" value="' + esc(l.qty) + '"></label>' +
-    '<label>Price (₹)<input data-f="rate" type="number" inputmode="decimal" min="0" step="0.01" value="' + esc(l.rate) + '"></label>' +
-    '<output>' + money(lineAmount(l)) + '</output>' +
+    '<label>Your price (₹)<input data-f="rate" type="number" inputmode="decimal" min="0" step="0.01" value="' + esc(l.rate) + '"></label>' +
+    '<output>' + money(lineAmount(l, draft)) + '</output>' +
     '<button class="x" data-del aria-label="Remove item ' + (i + 1) + '"' + (draft.items.length === 1 ? ' disabled' : '') + '>×</button></div>').join('');
 }
 function renderSums() {
   say('saveMsg', '');
   const s = sums(draft), r = (k, v, c) => '<div' + (c ? ' class="' + c + '"' : '') + '><dt>' + k + '</dt><dd>' + v + '</dd></div>';
   $('sums').innerHTML = (s.discount || s.tax ? r('Subtotal', money(s.subtotal)) : '') + (s.discount ? r('Discount', '−' + money(s.discount)) : '') +
-    (s.tax ? r('GST ' + esc(draft.taxRate) + '%', money(s.tax)) : '') + r('Total', money(s.total), 'grand');
-  $('feeTable').innerHTML = s.total > 0 ? feeTable(s.total) : '<p class="muted">Add a price to see the total for each way of paying.</p>';
-}
-function feeTable(paise) {
-  return '<table class="fees"><thead><tr><th>Paid by</th><th>Client pays</th><th>You get</th></tr></thead><tbody>' +
-    methods.map((m) => { const q = quote(paise, m);
-      return '<tr><td>' + esc(m.label) + '<small>' + (q.fee ? '+' + addedPercent(m).toFixed(2) + '%' : 'no added fee') + (m.enabled ? '' : ', not offered') + '</small></td><td>' + money(q.total) + '</td><td>' + money(q.youGet) + '</td></tr>'; }).join('') +
-    '</tbody></table>';
+    (s.tax ? r('GST ' + esc(draft.taxRate) + '%', money(s.tax)) : '') + r('Client pays', money(s.total), 'grand') +
+    (s.total > 0 ? r('Your prices', money(s.want)) + r('You receive', money(s.get), s.get < s.want ? 'short' : 'enough') : '');
+  $('coverText').textContent = 'Razorpay fee: ' + feeText(feeOf(draft)) + '. ' + (draft.cover ? 'The prices above include it. The client sees one price and no fee.' : 'It comes out of your prices.');
 }
 for (const [id, f] of Object.entries(FIELDS)) $(id).addEventListener('input', () => { draft[f] = $(id).value; $(id).classList.remove('bad'); keepDraft(); renderSums(); });
 $('items').addEventListener('input', (e) => {
   const box = e.target.closest('.item'), l = draft.items[box.dataset.i];
   l[e.target.dataset.f] = e.target.value; e.target.classList.remove('bad');
-  box.querySelector('output').textContent = money(lineAmount(l)); keepDraft(); renderSums();
+  box.querySelector('output').textContent = money(lineAmount(l, draft)); keepDraft(); renderSums();
 });
 $('items').addEventListener('click', (e) => {
   if (!e.target.closest('[data-del]')) return;
   draft.items.splice(e.target.closest('.item').dataset.i, 1); keepDraft(); renderItems(); renderSums();
 });
+$('fCover').addEventListener('change', () => { draft.cover = $('fCover').checked; keepDraft(); renderItems(); renderSums(); });
 $('addItem').addEventListener('click', () => { draft.items.push(blankItem()); keepDraft(); renderItems(); $('items').lastChild.querySelector('input').focus(); });
 $('clearBtn').addEventListener('click', () => {
   if (hasContent(draft) && !confirm('Clear this form and start a new invoice?')) return;
@@ -137,9 +144,11 @@ $('saveBtn').addEventListener('click', async () => {
     const data = { title: 'INVOICE', date: draft.date, validUntil: '', reference: '',
       company: { name: profile.companyName, details: [profile.companyDetails, profile.gstin && 'GSTIN ' + profile.gstin].filter(Boolean).join('\n') },
       billTo: { name: draft.client.trim(), details: draft.details.trim(), phone: draft.phone.trim(), email: draft.email.trim() },
-      currency: 'INR', items: draft.items.map((l) => ({ description: l.description.trim(), qty: num(l.qty), unitPrice: num(l.rate), amount: rs(lineAmount(l)) })),
+      currency: 'INR', items: draft.items.map((l) => ({ description: l.description.trim(), qty: num(l.qty), unitPrice: rs(unitPrice(l, draft)), amount: rs(lineAmount(l, draft)) })),
       subtotal: rs(s.subtotal), discount: rs(s.discount), taxLabel: 'GST', taxRate: num(draft.taxRate) || 0, tax: rs(s.tax), total: rs(s.total),
       notes: draft.notes.trim(), payment: profile.payment || '', terms: profile.terms || '', itemised: true,
+      // For staff only. The payment page and the PDF never use this.
+      fee: { ...feeOf(draft), cover: draft.cover, prices: draft.items.map((l) => num(l.rate)), want: rs(s.want) },
       createdAt: old ? old.data.createdAt : stamp, createdBy: old ? old.data.createdBy : by, updatedAt: stamp, updatedBy: by };
     const write = (number) => {
       const row = { invoice_number: number, invoice_date: draft.date, client_name: data.billTo.name, total: data.total, data: { ...data, invoiceNumber: number } };
@@ -149,7 +158,7 @@ $('saveBtn').addEventListener('click', async () => {
     let row;
     if (old) {
       // The old amount must not stay payable after a change.
-      if (openLinks(old).length && (await run('closeLinks', { invoiceId: old.id })).paid) { await reload(); throw new Error('This invoice was just paid, so it can\'t be changed.'); }
+      if (server && server.ready && (await run('closeOrders', { invoiceId: old.id })).paid) { await reload(); throw new Error('This invoice was just paid, so it can\'t be changed.'); }
       row = ok(await write(old.invoice_number));
     } else {
       for (let i = 0; ; i++) {
@@ -166,11 +175,14 @@ $('saveBtn').addEventListener('click', async () => {
 
 // ---------- history ----------
 const paysOf = (v) => payments.filter((p) => p.invoice_id === v.id);
-const openLinks = (v) => paysOf(v).filter((p) => p.status === 'open');
 const paidOf = (v) => paysOf(v).filter((p) => p.status === 'paid' && (!p.test_mode || !server || server.testMode));
 const statusOf = (v) => paidOf(v).length ? 'Paid' : v.voided_at ? 'Cancelled' : 'Unpaid';
-const payUrl = (v) => new URL('pay.html?t=' + v.pay_token, location.href).href;
-const needsRefund = (v) => paidOf(v).reduce((s, p) => s + Number(p.refund_due_paise), 0);
+// Live payments only work on a website registered with Razorpay, so the page can live elsewhere (config.js).
+function payUrl(v) {
+  const u = new URL(window.QC_CONFIG.payPageUrl || 'pay.html', location.href);
+  u.searchParams.set('t', v.pay_token);
+  return u.href;
+}
 
 function renderList() {
   const q = $('hSearch').value.trim().toLowerCase(), st = $('hStatus').value;
@@ -198,23 +210,25 @@ $('refreshBtn').addEventListener('click', () => { say('hMsg', 'Checking…'); ch
 // ---------- one invoice ----------
 const dlg = $('detail');
 const NAMES = { upi: 'UPI', netbanking: 'net banking', wallet: 'wallet' };
-function paidLine(p) {
+function paidLine(p, v) {
+  const want = v.data.fee ? toPaise(v.data.fee.want) : null, got = p.total_paise - p.razorpay_fee_paise;
   const how = p.paid_method === 'card' ? [p.international ? 'international' : '', p.card_network || '', p.card_type || '', 'card'].filter(Boolean).join(' ') : NAMES[p.paid_method] || p.paid_method || 'Razorpay';
   return '<div class="note good"><b>Paid ' + money(p.total_paise) + '</b> by ' + esc(how) + ' on ' + esc(fmtDate(p.paid_at)) + (p.test_mode ? ' (test payment)' : '') +
-    (p.razorpay_fee_paise != null ? '<br>Razorpay kept ' + money(p.razorpay_fee_paise) + ', so you get ' + money(p.total_paise - p.razorpay_fee_paise) + '.' : '') +
+    (p.razorpay_fee_paise != null ? '<br>Razorpay kept ' + money(p.razorpay_fee_paise) + ', so you get ' + money(got) + '.' + (want ? ' Your prices came to ' + money(want) + '.' : '') : '') +
+    (p.total_paise !== toPaise(v.total) ? '<br><b>The invoice is now ' + money(toPaise(v.total)) + '.</b> The client paid an earlier amount.' : '') +
     (p.payment_id ? '<br><small>' + esc(p.payment_id) + '</small>' : '') + '</div>';
 }
 function openDetail(id) {
   const v = invoices.find((x) => x.id === id); if (!v) return;
-  const d = v.data, s = statusOf(v), inr = d.currency === 'INR', paid = paidOf(v), refund = needsRefund(v), canPay = s === 'Unpaid' && inr;
+  const d = v.data, s = statusOf(v), inr = d.currency === 'INR', paid = paidOf(v), canPay = s === 'Unpaid' && inr;
   const phone = ((d.billTo && d.billTo.phone) || '').replace(/\D/g, '');
   const text = 'Hello ' + v.client_name + ', here is the payment link for invoice ' + v.invoice_number + ' (' + money(toPaise(v.total), d.currency) + '): ' + payUrl(v);
   dlg.innerHTML = '<div class="dhead"><h2 id="dTitle">' + esc(v.invoice_number) + '</h2><i class="tag ' + s.toLowerCase() + '">' + s + '</i><button class="x" data-act="close" aria-label="Close">×</button></div>' +
     '<p><b>' + esc(v.client_name) + '</b><br><span class="muted">' + esc(fmtDate(v.invoice_date)) + '</span></p>' +
     '<ul class="lines">' + (d.items || []).map((l) => '<li><span>' + esc(l.description) + (Number(l.qty) !== 1 ? ' × ' + esc(l.qty) : '') + '</span><span>' + money(toPaise(l.amount), d.currency) + '</span></li>').join('') + '</ul>' +
     '<div class="big"><span>Total</span><b>' + money(toPaise(v.total), d.currency) + '</b></div>' +
-    paid.map(paidLine).join('') +
-    (refund ? '<p class="note warn">Give back ' + money(refund) + ' of this payment in Razorpay. The client paid by UPI or debit card, and the fee can\'t be charged for those.</p>' : '') +
+    (!paid.length && inr && d.fee ? '<p class="muted small">Only you see this: your prices come to ' + money(toPaise(d.fee.want)) + ', and you receive about ' + money(received(toPaise(v.total), costRate(d.fee))) + ' if the client pays online (Razorpay fee ' + esc(feeText(d.fee)) + ').</p>' : '') +
+    paid.map((p) => paidLine(p, v)).join('') +
     (paid.length > 1 ? '<p class="note warn">This invoice was paid more than once. Refund the extra payment in Razorpay.</p>' : '') +
     (canPay ? (server && !server.ready ? '<p class="note warn">Razorpay is not connected yet, so clients can\'t pay with the link. Everything else works.</p>' : '') +
       '<div class="acts"><button class="btn primary" data-act="share">Share payment link</button>' +
@@ -226,9 +240,14 @@ function openDetail(id) {
   dlg.dataset.id = id; dlg.dataset.text = text;
   if (!dlg.open) dlg.showModal();
 }
-const toDraft = (v) => ({ client: v.client_name, phone: v.data.billTo.phone || '', email: v.data.billTo.email || '', details: v.data.billTo.details || '', date: v.data.date,
+// The prices typed by staff, if the invoice still matches them. Otherwise the prices on the invoice, as they are.
+function typedPrices(v) {
+  const f = v.data.fee, items = v.data.items, d = f && { cover: f.cover, fee: f };
+  return f && f.prices && f.prices.length === items.length && items.every((l, i) => unitPrice({ rate: f.prices[i] }, d) === toPaise(l.unitPrice)) ? f : null;
+}
+const toDraft = (v, f = typedPrices(v)) => ({ cover: !!f && f.cover, fee: f && { fee_percent: f.fee_percent, gst_percent: f.gst_percent }, client: v.client_name, phone: v.data.billTo.phone || '', email: v.data.billTo.email || '', details: v.data.billTo.details || '', date: v.data.date,
   discount: v.data.discount ? String(v.data.discount) : '', taxRate: String(v.data.taxRate || 0), notes: v.data.notes || '',
-  items: v.data.items.map((l) => ({ description: l.description, qty: String(l.qty), rate: String(l.unitPrice) })) });
+  items: v.data.items.map((l, i) => ({ description: l.description, qty: String(l.qty), rate: String(f ? f.prices[i] : l.unitPrice) })) });
 function startFrom(d) {
   if (hasContent(draft) && !confirm('Replace the invoice you were typing?')) return;
   draft = d; keepDraft(); dlg.close(); show('edit'); renderForm();
@@ -239,7 +258,7 @@ dlg.addEventListener('click', async (e) => {
   const v = invoices.find((x) => x.id === dlg.dataset.id), act = b.dataset.act;
   if (act === 'close') return dlg.close();
   if (act === 'edit') return startFrom({ id: v.id, number: v.invoice_number, ...toDraft(v) });
-  if (act === 'copy') return startFrom({ id: null, ...toDraft(v), date: today() });
+  if (act === 'copy') return startFrom({ id: null, ...toDraft(v), fee: null, date: today() });
   if (act === 'share') {
     if (navigator.share && matchMedia('(pointer: coarse)').matches) { try { await navigator.share({ text: dlg.dataset.text }); return; } catch (err) { if (err.name === 'AbortError') return; } }
     try { await navigator.clipboard.writeText(payUrl(v)); say('dMsg', 'Payment link copied. Paste it into an email or message.', 'good'); } catch (err) { prompt('Copy this payment link:', payUrl(v)); }
@@ -255,7 +274,7 @@ dlg.addEventListener('click', async (e) => {
     }
     if (act === 'void') {
       if (!confirm('Cancel ' + v.invoice_number + '? It stays in your history, but the client can no longer pay it.')) return;
-      if (openLinks(v).length && (await run('closeLinks', { invoiceId: v.id })).paid) { await reload(); openDetail(v.id); return say('dMsg', 'This invoice was just paid, so it was not cancelled.', 'err'); }
+      if (server && server.ready && (await run('closeOrders', { invoiceId: v.id })).paid) { await reload(); openDetail(v.id); return say('dMsg', 'This invoice was just paid, so it was not cancelled.', 'err'); }
       Object.assign(v, ok(await sb.from('invoices').update({ voided_at: new Date().toISOString() }).eq('id', v.id).select().single()));
       renderList(); openDetail(v.id);
     }
@@ -275,19 +294,18 @@ function renderSettings() {
   $('rzpStatus').className = 'note ' + (server && server.ready && !server.testMode ? 'good' : 'warn');
   $('rzpStatus').textContent = !server ? 'Could not check the Razorpay connection.' : !server.ready ? 'Razorpay is not connected yet. Clients can\'t pay online until the keys are added.'
     : server.testMode ? 'Razorpay is connected in test mode. No real money moves.' : 'Razorpay is connected and taking real payments.';
-  $('methods').innerHTML = methods.map((m) => { const locked = NO_FEE.includes(m.id);
-    return '<fieldset data-m="' + m.id + '"><legend>' + esc(m.label) + '</legend>' +
-      '<label>Razorpay fee (%)<input data-f="fee_percent" type="number" inputmode="decimal" min="0" max="20" step="0.01" value="' + Number(m.fee_percent) + '"></label>' +
-      '<label>GST on the fee (%)<input data-f="gst_percent" type="number" inputmode="decimal" min="0" max="50" step="0.01" value="' + Number(m.gst_percent) + '"></label>' +
-      (locked ? '<span class="check muted">You pay this fee</span>' : '<label class="check"><input data-f="pass_on" type="checkbox"' + (m.pass_on ? ' checked' : '') + '>Add to the client\'s total</label>') +
-      '<label class="check"><input data-f="enabled" type="checkbox"' + (m.enabled ? ' checked' : '') + '>Offer to clients</label></fieldset>'; }).join('');
+  const f = feeOf({}); $('sFee').value = f.fee_percent; $('sFeeGst').value = f.gst_percent; renderFeeText();
 }
+const renderFeeText = () => {
+  const rate = costRate({ fee_percent: num($('sFee').value), gst_percent: num($('sFeeGst').value) });
+  $('feeText').textContent = rate >= 0 && rate < 0.5 ? 'For a price of ₹10,000, the client sees ' + money(priceWithFee(1000000, rate)) + '.' : '';
+};
 const renderLogo = () => { $('logoBox').innerHTML = isLogo(profile.logo) ? '<img src="' + profile.logo + '" alt="Your logo">' : '<span class="muted">No logo</span>'; $('logoRemove').hidden = !isLogo(profile.logo); };
-async function saveProfile(patch, okText) {
+async function saveProfile(patch, okText, msg = 'bizMsg') {
   const next = { ...profile, ...patch };
-  say('bizMsg', 'Saving…');
-  try { ok(await sb.from('agent_profiles').upsert({ user_id: user.id, data: next }, { onConflict: 'user_id' })); profile = next; renderLogo(); say('bizMsg', okText, 'good'); }
-  catch (err) { say('bizMsg', 'Not saved. ' + explain(err), 'err'); }
+  say(msg, 'Saving…');
+  try { ok(await sb.from('agent_profiles').upsert({ user_id: user.id, data: next }, { onConflict: 'user_id' })); profile = next; renderLogo(); say(msg, okText, 'good'); return true; }
+  catch (err) { say(msg, 'Not saved. ' + explain(err), 'err'); }
 }
 $('bizSave').addEventListener('click', () => {
   const p = Object.fromEntries(Object.entries(BIZ).map(([id, f]) => [f, $(id).value.trim()]));
@@ -312,20 +330,12 @@ $('logoFile').addEventListener('change', async (e) => {
     await saveProfile({ logo: out }, 'Logo saved.');
   } catch (err) { say('bizMsg', explain(err), 'err'); }
 });
+for (const id of ['sFee', 'sFeeGst']) $(id).addEventListener('input', renderFeeText);
 $('feeSave').addEventListener('click', async () => {
-  const next = [];
-  for (const fs of $('methods').children) {
-    const g = (f) => fs.querySelector('[data-f="' + f + '"]'), fee = g('fee_percent'), gst = g('gst_percent');
-    if (fee.value === '' || !(num(fee.value) >= 0 && num(fee.value) <= 20)) { say('feeMsg', 'Fees must be between 0 and 20%.', 'err'); return fee.focus(); }
-    if (gst.value === '' || !(num(gst.value) >= 0 && num(gst.value) <= 50)) { say('feeMsg', 'GST must be between 0 and 50%.', 'err'); return gst.focus(); }
-    next.push([fs.dataset.m, { fee_percent: num(fee.value), gst_percent: num(gst.value), pass_on: !!g('pass_on') && g('pass_on').checked, enabled: g('enabled').checked }]);
-  }
-  if (!next.some(([, p]) => p.enabled)) return say('feeMsg', 'Keep at least one way to pay.', 'err');
-  say('feeMsg', 'Saving…');
-  try {
-    for (const [id, p] of next) ok(await sb.from('payment_methods').update(p).eq('id', id).select().single());
-    methods = await fetchAll('payment_methods', 'sort'); renderSums(); say('feeMsg', 'Saved.', 'good');
-  } catch (err) { say('feeMsg', 'Not saved. ' + explain(err), 'err'); }
+  const fee = num($('sFee').value), gst = num($('sFeeGst').value);
+  if ($('sFee').value === '' || !(fee >= 0 && fee <= 20)) { say('feeMsg', 'The fee must be between 0 and 20%.', 'err'); return $('sFee').focus(); }
+  if ($('sFeeGst').value === '' || !(gst >= 0 && gst <= 50)) { say('feeMsg', 'GST must be between 0 and 50%.', 'err'); return $('sFeeGst').focus(); }
+  if (await saveProfile({ feePercent: fee, feeGst: gst }, 'Saved. New invoices use this. Saved invoices keep their prices.', 'feeMsg')) renderForm();
 });
 $('pwSave').addEventListener('click', async () => {
   if ($('newPw').value.length < 10) return say('pwMsg', 'Use at least 10 characters.', 'err');
@@ -345,11 +355,11 @@ document.querySelector('.tabs').addEventListener('click', (e) => { const b = e.t
 
 async function start(u) {
   user = u;
-  const [m, p] = await Promise.all([fetchAll('payment_methods', 'sort'), sb.from('agent_profiles').select('data').eq('user_id', u.id).maybeSingle().then(ok), reload()]);
-  methods = m; profile = (p && p.data) || {};
+  const [p] = await Promise.all([sb.from('agent_profiles').select('data').eq('user_id', u.id).maybeSingle().then(ok), reload()]);
+  profile = (p && p.data) || {};
   server = await run('status', {}).catch(() => null);
   try { draft = JSON.parse(localStorage.getItem(DRAFT)); } catch (e) { draft = null; }
-  if (!draft || !Array.isArray(draft.items) || !draft.items.length) draft = blank();
+  if (!draft || !Array.isArray(draft.items) || !draft.items.length || typeof draft.cover !== 'boolean') draft = blank();
   $('login').classList.add('hidden'); $('app').classList.remove('hidden');
   renderForm(); show('edit');
 }

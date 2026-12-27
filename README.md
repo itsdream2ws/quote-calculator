@@ -97,20 +97,27 @@ You can also look at the data in Supabase: **Table Editor** shows `quotes`, `inv
 ## Invoice app
 
 - **Log in** with the one shared username and password. Change the password under Settings.
-- **New invoice:** client, items, discount, save. The page shows what the client would pay, and what you receive, for each way of paying.
-- **Share** the payment link, send it on WhatsApp, or download a PDF or PNG. The client picks how to pay, sees the exact total, and pays on Razorpay's page.
+- **New invoice:** client, items, discount, save. Type the prices you want to keep; the page shows what the client pays and what you receive.
+- **Share** the payment link, send it on WhatsApp, or download a PDF or PNG. The client sees one price, presses Pay, and picks UPI, card, net banking or wallet in Razorpay's window.
 - **History** lists every saved invoice as Unpaid, Paid or Cancelled. Invoices are never deleted, and a paid invoice can't be changed.
 - **GST** is only charged once a GSTIN is saved in Settings.
 
 ### The payment fee
-Razorpay keeps a percentage of each payment plus 18% GST on that percentage. The app works out the total so you still receive the invoice amount: `total = invoice / (1 - fee x 1.18)`.
+Razorpay keeps a percentage of each payment plus 18% GST on that percentage. **For now the fee is built into the prices:** each price is raised to `price / (1 - fee x 1.18)`, rounded up to a whole rupee, so ₹10,000 becomes ₹10,367 at 3%. Every client pays the same price however they pay, and never sees a fee. Change the percentage under Settings, or untick it for one invoice.
 
-The fee is **never added for UPI or debit cards**, because Indian rules don't allow merchants to pass it on (Finance Ministry UPI MDR FAQ, September 2026, question 34; RBI circular RBI/2017-18/105, paragraph 6). The database refuses it too. If someone pays a fee-included link with UPI or a debit card, the invoice says how much to give back.
+The rates for each way of paying (`payment_methods`, and `quote()` in `fees.js`) are kept but not used. They are for Razorpay's Dynamic Convenience Fees, if Razorpay turns that on. A separate fee may not be added for UPI or debit cards in India (Finance Ministry UPI MDR FAQ, September 2026, question 34; RBI circular RBI/2017-18/105, paragraph 6), and the database refuses it.
+
+### Where clients pay
+Razorpay refuses live payments from a website that isn't registered on the account. Test payments aren't expected to be affected. The payment page can sit on a registered website: add a page there containing only this, then put that page's address in `payPageUrl` in `config.js`.
+
+```html
+<div id="horeb-pay"></div>
+<script src="https://itsdream2ws.github.io/quote-calculator/config.js"></script>
+<script type="module" src="https://itsdream2ws.github.io/quote-calculator/invoice/pay.js"></script>
+```
 
 ### Connecting Razorpay
 Add these under Supabase > **Edge Functions** > **Secrets**. Never put them in this repository or in a chat.
-
-EMI, cardless EMI and Pay Later start switched off in the app's Settings, because Razorpay may need to enable them for your account. Tick "Offer to clients" once they are on.
 
 | Name | Where it comes from |
 |---|---|
@@ -118,7 +125,7 @@ EMI, cardless EMI and Pay Later start switched off in the app's Settings, becaus
 | `RAZORPAY_KEY_SECRET` | Shown once, when the key is generated |
 | `RAZORPAY_WEBHOOK_SECRET` | A long password you make up and also type into the Razorpay webhook |
 
-Webhook address: `https://lhbxixvazowgiquiexzt.supabase.co/functions/v1/invoice-pay`, event `payment_link.paid`. Use test keys (`rzp_test_`) first; the app shows "test mode" until live keys are added.
+Webhook address: `https://lhbxixvazowgiquiexzt.supabase.co/functions/v1/invoice-pay`, event `order.paid`. Use test keys (`rzp_test_`) first; the app shows "test mode" until live keys are added.
 
 ---
 

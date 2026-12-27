@@ -18,11 +18,10 @@ const INVOICE = 'id, invoice_number, client_name, total, data, created_by, voide
 const db = {
   invoiceByToken: async (t: string) => ok(await sb.from('invoices').select(INVOICE).eq('pay_token', t).maybeSingle()),
   payments: async (id: string) => ok(await sb.from('invoice_payments').select('*').eq('invoice_id', id).order('created_at')),
-  paymentByLink: async (l: string) => ok(await sb.from('invoice_payments').select('*').eq('link_id', l).maybeSingle()),
-  invoicesWithOpenLinks: async () => [...new Set(ok(await sb.from('invoice_payments').select('invoice_id').eq('status', 'open').order('created_at', { ascending: false }).limit(30)).map((r: { invoice_id: string }) => r.invoice_id))],
+  paymentByOrder: async (o: string) => ok(await sb.from('invoice_payments').select('*').eq('order_id', o).maybeSingle()),
+  invoicesWithOpenOrders: async () => [...new Set(ok(await sb.from('invoice_payments').select('invoice_id').eq('status', 'open').order('created_at', { ascending: false }).limit(30)).map((r: { invoice_id: string }) => r.invoice_id))],
   addPayment: async (row: object) => ok(await sb.from('invoice_payments').insert(row).select().single()),
   updatePayment: async (id: string, patch: object) => ok(await sb.from('invoice_payments').update(patch).eq('id', id).select().single()),
-  methods: async () => ok(await sb.from('payment_methods').select('*').order('sort')),
   logo: async (userId: string | null) => {
     if (!userId) return '';
     const row = ok(await sb.from('agent_profiles').select('data').eq('user_id', userId).maybeSingle());
@@ -40,7 +39,7 @@ async function call(method: string, path: string, body?: object) {
   if (!r.ok) throw Object.assign(new Error((out.error && out.error.description) || 'error ' + r.status), { razorpay: true });
   return out;
 }
-const rzp = { ready: !!(keyId && keySecret), testMode: !keyId.startsWith('rzp_live_'),
+const rzp = { ready: !!(keyId && keySecret), keyId, testMode: !keyId.startsWith('rzp_live_'),
   get: (p: string) => call('GET', p), post: (p: string, b: object) => call('POST', p, b) };
 
 async function isStaff(req: Request) {
@@ -50,5 +49,4 @@ async function isStaff(req: Request) {
   return !error && !!data.user && !data.user.is_anonymous;
 }
 
-Deno.serve(createHandler({ db, rzp, isStaff, webhookSecret: env('RAZORPAY_WEBHOOK_SECRET'),
-  payPage: env('PAY_PAGE_URL') || 'https://itsdream2ws.github.io/quote-calculator/invoice/pay.html' }));
+Deno.serve(createHandler({ db, rzp, isStaff, webhookSecret: env('RAZORPAY_WEBHOOK_SECRET') }));

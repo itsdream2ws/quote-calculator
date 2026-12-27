@@ -1,8 +1,8 @@
-:root { --bg: #f6f5f4; --ink: #0f1f1f; --muted: #5b6666; --line: #e2e4e3; --brand: #9d1d20; --brand-soft: #faeeee; --bad: #b42318; --bad-soft: #fdeceb; --warn: #7a4700; --warn-soft: #fff5e1; --good: #176b3a; --good-soft: #e6f6ec; --side: #0f1f1f; }
+:root, :host { --bg: #f6f5f4; --ink: #0f1f1f; --muted: #5b6666; --line: #e2e4e3; --brand: #9d1d20; --brand-soft: #faeeee; --bad: #b42318; --bad-soft: #fdeceb; --warn: #7a4700; --warn-soft: #fff5e1; --good: #176b3a; --good-soft: #e6f6ec; --side: #0f1f1f; }
 * { box-sizing: border-box; }
 [hidden], .hidden { display: none !important; }
 html { -webkit-text-size-adjust: 100%; }
-body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+body, .embed { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
 h1 { font-size: 24px; margin: 0; } h2 { font-size: 17px; margin: 0 0 12px; } p { margin: 0 0 12px; }
 .muted { color: var(--muted); } .small, small { font-size: 13px; } small { display: block; color: var(--muted); font-weight: 400; } .center { text-align: center; padding: 40px 0; }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
@@ -32,8 +32,7 @@ main { max-width: 1120px; margin: 0 auto; padding: 24px; }
 .cols { display: grid; grid-template-columns: minmax(0, 1fr) 380px; gap: 18px; align-items: start; } aside { position: sticky; top: 76px; }
 
 .item { display: grid; grid-template-columns: minmax(0, 1fr) 80px 120px 110px 44px; gap: 10px; align-items: end; margin-bottom: 12px; } .item label { margin: 0; } .item output { text-align: right; padding-bottom: 11px; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
-dl { margin: 0 0 14px; } dl div { display: flex; justify-content: space-between; gap: 12px; padding: 4px 0; } dd { margin: 0; font-variant-numeric: tabular-nums; } .grand { font-size: 22px; font-weight: 700; }
-.fees { width: 100%; border-collapse: collapse; font-size: 14px; } .fees th { font-size: 13px; color: var(--muted); font-weight: 600; text-align: left; padding: 0 0 6px; } .fees td { padding: 8px 0; border-top: 1px solid var(--line); font-variant-numeric: tabular-nums; vertical-align: top; } .fees :is(th, td):not(:first-child) { text-align: right; padding-left: 10px; }
+dl { margin: 0 0 14px; } dl div { display: flex; justify-content: space-between; gap: 12px; padding: 4px 0; } dd { margin: 0; font-variant-numeric: tabular-nums; } .grand { font-size: 22px; font-weight: 700; } .short dd { color: var(--bad); } .enough dd { color: var(--good); font-weight: 600; }
 
 .filters { display: grid; grid-template-columns: minmax(0, 1fr) 150px; gap: 10px; margin-bottom: 12px; } .filters > * { margin: 0; }
 .list { list-style: none; padding: 0; margin: 12px 0 0; background: #fff; border: 1px solid var(--line); border-radius: 14px; overflow: hidden; } .list li + li { border-top: 1px solid var(--line); } .list button { display: flex; justify-content: space-between; gap: 12px; width: 100%; padding: 14px 18px; font: inherit; color: inherit; text-align: left; background: none; border: 0; cursor: pointer; } .list button:hover { background: #f8f7f6; } .list button:focus-visible { outline-offset: -3px; } .empty { padding: 32px 18px; text-align: center; }
@@ -47,11 +46,12 @@ dialog { width: min(560px, calc(100vw - 24px)); max-height: calc(100dvh - 24px);
 .acts { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
 
 .logo { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; margin-bottom: 14px; } .logo label { margin: 0; position: relative; } #logoBox { display: grid; place-items: center; width: 150px; height: 64px; border: 1px dashed #bcc3c3; border-radius: 9px; } #logoBox img { max-width: 134px; max-height: 52px; } .logo label:focus-within { outline: 3px solid #0f1f1f; }
-fieldset { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 14px; margin: 0; padding: 14px 0; border: 0; border-top: 1px solid var(--line); } legend { float: left; grid-column: 1 / -1; padding: 0; font-weight: 700; } fieldset label { margin: 0; } .check { display: flex; align-items: center; gap: 9px; min-height: 40px; font-weight: 400; }
+.check { display: flex; align-items: center; gap: 9px; min-height: 40px; font-weight: 400; }
 #toast { position: fixed; left: 50%; bottom: 90px; transform: translateX(-50%); padding: 11px 18px; background: var(--side); color: #fff; border-radius: 10px; opacity: 0; pointer-events: none; transition: opacity .2s; } #toast.show { opacity: 1; }
 
 .paypage main { max-width: 560px; padding: 20px 14px 40px; } .paypage h1 { font-size: 19px; margin-bottom: 12px; } .payhead { display: flex; align-items: center; gap: 12px; font-size: 18px; margin-bottom: 6px; } .payhead img { max-height: 48px; max-width: 140px; } .paypage .big { margin-bottom: 0; }
-.opts { display: grid; gap: 8px; margin-bottom: 14px; } .opt { display: flex; align-items: center; gap: 12px; margin: 0; padding: 12px; font-size: 15px; font-weight: 400; border: 1px solid var(--line); border-radius: 11px; cursor: pointer; } .opt > span:nth-child(2) { flex: 1; min-width: 0; } .opt:has(:checked) { border-color: var(--brand); background: var(--brand-soft); } .done h1 { color: var(--good); font-size: 24px; }
+.paypage form .muted { margin: 12px 0 0; }
+.done h1 { color: var(--good); font-size: 24px; }
 
 @media (max-width: 860px) {
   .top .tabs :focus-visible { outline-color: #0f1f1f; }
@@ -62,9 +62,9 @@ fieldset { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 14px; margin:
 }
 @media (max-width: 620px) {
   .item { grid-template-columns: 78px minmax(0, 1fr) 44px; padding-bottom: 12px; border-bottom: 1px solid var(--line); } .item .desc, .item output { grid-column: 1 / -1; } .item output { order: 1; padding: 0; font-weight: 600; }
-  .acts .btn { flex: 1 1 40%; } .filters { grid-template-columns: minmax(0, 1fr) 118px; } .opt .amt { max-width: 46%; }
+  .acts .btn { flex: 1 1 40%; } .filters { grid-template-columns: minmax(0, 1fr) 118px; }
 }
-@media (max-width: 380px) { .two { grid-template-columns: 1fr; } .card { padding: 14px; } .fees { font-size: 13px; } .fees :is(th, td):not(:first-child) { padding-left: 6px; } }
+@media (max-width: 380px) { .two { grid-template-columns: 1fr; } .card { padding: 14px; } }
 
 /* The invoice as a document: always the same size, whatever the screen */
 .doc { position: absolute; left: -10000px; top: 0; width: 794px; min-height: 1122px; padding: 52px; background: #fff; color: #1f2d2d; font: 14px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
