@@ -234,7 +234,7 @@ function openDetail(id) {
   const v = invoices.find((x) => x.id === id); if (!v) return;
   const d = v.data, s = statusOf(v), inr = d.currency === 'INR', paid = paidOf(v), canPay = s === 'Unpaid' && inr;
   const phone = ((d.billTo && d.billTo.phone) || '').replace(/\D/g, '');
-  const text = 'Hello ' + v.client_name + ', here is the payment link for invoice ' + v.invoice_number + ' (' + money(toPaise(v.total), d.currency) + '): ' + payUrl(v);
+  const text = 'Dear guest, here is the payment link for invoice ' + v.invoice_number + ' (' + money(toPaise(v.total), d.currency) + '): ' + payUrl(v);
   dlg.innerHTML = '<div class="dhead"><h2 id="dTitle">' + esc(v.invoice_number) + '</h2><i class="tag ' + s.toLowerCase() + '">' + s + '</i><button class="x" data-act="close" aria-label="Close">×</button></div>' +
     '<p><b>' + esc(v.client_name) + '</b><br><span class="muted">' + esc(fmtDate(v.invoice_date)) + '</span></p>' +
     '<ul class="lines">' + (d.items || []).map((l) => '<li><span>' + esc(l.description) + (Number(l.qty) !== 1 ? ' × ' + esc(l.qty) : '') + '</span><span>' + money(toPaise(l.amount), d.currency) + '</span></li>').join('') + '</ul>' +
@@ -264,10 +264,12 @@ const linkPart = (v) => 'You can pay securely by card here:\n' + payUrl(v);
 // Until the payment link is switched on in Settings, bank transfer is the only way to pay.
 const noWayToPay = (v, link) => statusOf(v) === 'Unpaid' && !link && !bankReady(profile) && !v.data.payment;
 const noWayText = () => 'This invoice doesn\'t tell the client how to pay. ' + (admin ? 'Add your bank transfer details in Settings first.' : 'Ask the admin to add the bank transfer details in Settings.');
-const bodyFor = (v, link) => ['Hello ' + v.client_name + ',',
-  'Please find attached invoice ' + v.invoice_number + ' for ' + money(toPaise(v.total), v.data.currency) + (v.data.dueDate ? ', due by ' + fmtDate(v.data.dueDate) : '') + '.',
+// A phone's share sheet can send this by email or WhatsApp, and doesn't say which, so there it says "message".
+const sentAs = () => matchMedia('(pointer: coarse)').matches ? 'message' : 'email';
+const bodyFor = (v, link) => ['Dear guest,',
+  'Please find your invoice ' + v.invoice_number + ' attached. The total is ' + money(toPaise(v.total), v.data.currency) + (v.data.dueDate ? ', due by ' + fmtDate(v.data.dueDate) : '') + '.',
   link ? linkPart(v) : '',
-  bankReady(profile) ? (link ? 'Or pay' : 'Please pay') + ' by SWIFT bank transfer. The bank details are on the invoice. Use ' + v.invoice_number + ' as the payment reference, then reply to this email with your transfer confirmation.' : '',
+  bankReady(profile) ? (link ? 'Or pay' : 'Please pay') + ' by SWIFT bank transfer. The bank details are on the invoice. Use ' + v.invoice_number + ' as the payment reference.\n\nAfter you pay, please send a screenshot of your SWIFT confirmation as a reply to this ' + sentAs() + '.' : '',
   'Thank you,\n' + v.data.company.name].filter(Boolean).join('\n\n');
 function openMail(v) {
   const link = wantsLink();
