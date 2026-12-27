@@ -24,9 +24,9 @@ export function mailer({ host, port = 465, user, pass, options = {} }) {
   const check = () => signedIn((c, end) => end()); // sends nothing
 
   // Returns the exact message, for the Sent folder.
-  async function send({ name, to, subject, text, file, base64 }) {
+  async function send({ id, name, to, subject, text, file, base64 }) {
     const { message, envelope } = await build.sendMail({
-      from: { name, address: user }, to: { name: '', address: to }, subject, text,
+      from: { name, address: user }, to: { name: '', address: to }, subject, text, messageId: id,
       attachments: [{ filename: file, content: base64, encoding: 'base64', contentType: 'application/pdf' }]
     }).catch((err) => { throw Object.assign(err, { early: true }); });
     await signedIn((c, end) => c.send(envelope, message, end));
