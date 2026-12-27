@@ -13,6 +13,12 @@ export const fmtDate = (iso) => iso ? new Date(iso.length === 10 ? iso + 'T00:00
 export const isLogo = (s) => /^data:image\/(png|jpeg|webp|gif);base64,[a-z0-9+/=]+$/i.test(s || '');
 
 export const EMAIL_URL = cfg.supabaseUrl + '/functions/v1/invoice-email';
+// Text pasted from a PDF or a bank's site can carry invisible characters. The database refuses some of them, and
+// others make a correct code look wrong. Line breaks, tabs and the joiners Indian scripts and emoji need are kept.
+export const clean = (s) => s.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F\u00AD\u200B\u200E\u200F\u202A-\u202E\u2060\u2066-\u2069\uFEFF\uFFFE\uFFFF]/g, '')
+  .replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(^|[^\uD800-\uDBFF])[\uDC00-\uDFFF]/g, '$1');
+export const cleanAll = (v) => JSON.parse(JSON.stringify(v, (k, x) => typeof x === 'string' ? clean(x) : x));
+
 export async function callServer(action, args, accessToken, url = FN_URL) {
   let r;
   try {

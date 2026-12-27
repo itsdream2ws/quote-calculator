@@ -3,7 +3,7 @@
 // Two kinds of login: the admin does everything; staff make and email invoices. Hiding buttons here is only
 // for tidiness: the database refuses the rest (supabase/invoice-payments.sql).
 import { toPaise, costRate, priceWithFee, received } from '../supabase/functions/invoice-pay/fees.js';
-import { callServer, esc, money, fmtDate, isLogo, EMAIL_URL } from './shared.js';
+import { callServer, esc, money, fmtDate, isLogo, EMAIL_URL, clean, cleanAll } from './shared.js';
 import { makeInvoice, deliver, download, canShare } from './document.js';
 
 const $ = (id) => document.getElementById(id);
@@ -28,6 +28,13 @@ function explain(err) {
   return m;
 }
 const ok = ({ data, error }) => { if (error) throw error; return data; };
+// Cleans whatever is typed or pasted, before anything else looks at it.
+document.addEventListener('input', (e) => {
+  const t = e.target; if (typeof t.value !== 'string' || t.type === 'password' || t.type === 'file' || e.isComposing) return;
+  const c = clean(t.value); if (c === t.value) return;
+  const at = t.selectionStart == null ? null : clean(t.value.slice(0, t.selectionStart)).length;
+  t.value = c; if (at != null) t.setSelectionRange(at, at);
+}, true);
 const run = async (action, args, url) => {
   const { data } = await sb.auth.getSession();
   return callServer(action, args, data.session && data.session.access_token, url);
@@ -148,7 +155,7 @@ $('saveBtn').addEventListener('click', async () => {
     const s = sums(draft), old = draft.id && invoices.find((v) => v.id === draft.id), rs = (p) => p / 100, stamp = new Date().toISOString();
     const by = (user.email || '').split('@')[0].toUpperCase();
     // Same shape as the proforma invoices on the quote site, so both can show them.
-    const data = { title: 'INVOICE', date: draft.date, dueDate: draft.due || '', validUntil: '', reference: '',
+    const data = cleanAll({ title: 'INVOICE', date: draft.date, dueDate: draft.due || '', validUntil: '', reference: '',
       company: { name: profile.companyName, details: [profile.companyDetails, profile.gstin && 'GSTIN ' + profile.gstin].filter(Boolean).join('\n') },
       billTo: { name: draft.client.trim(), details: draft.details.trim(), phone: draft.phone.trim(), email: draft.email.trim() },
       currency: 'INR', items: draft.items.map((l) => ({ description: l.description.trim(), qty: num(l.qty), unitPrice: rs(unitPrice(l, draft)), amount: rs(lineAmount(l, draft)) })),
@@ -156,9 +163,9 @@ $('saveBtn').addEventListener('click', async () => {
       notes: draft.notes.trim(), payment: profile.payment || '', terms: profile.terms || '', itemised: true,
       // For staff only. The payment page and the PDF never use this.
       fee: { ...feeOf(draft), cover: draft.cover, prices: draft.items.map((l) => num(l.rate)), want: rs(s.want) },
-      createdAt: old ? old.data.createdAt : stamp, createdBy: old ? old.data.createdBy : by, updatedAt: stamp, updatedBy: by };
+      createdAt: old ? old.data.createdAt : stamp, createdBy: old ? old.data.createdBy : by, updatedAt: stamp, updatedBy: by });
     const write = (number) => {
-      const row = { invoice_number: number, invoice_date: draft.date, client_name: data.billTo.name, total: data.total, data: { ...data, invoiceNumber: number } };
+      const row = { invoice_number: number, invoice_date: draft.date, client_name: data.billTo.name, total: data.total, data: { ...data, invoiceNumber: number } }; // `data` is cleaned above
       return old ? sb.from('invoices').update(row).eq('id', old.id).select().single()
         : sb.from('invoices').insert({ id: crypto.randomUUID(), ...row, data: { ...row.data } }).select().single();
     };
@@ -436,7 +443,7 @@ const renderFeeText = () => {
 };
 const renderLogo = () => { $('logoBox').innerHTML = isLogo(profile.logo) ? '<img src="' + profile.logo + '" alt="Your logo">' : '<span class="muted">No logo</span>'; $('logoRemove').hidden = !isLogo(profile.logo); };
 async function saveProfile(patch, okText, msg = 'bizMsg') {
-  const next = { ...profile, ...patch };
+  const next = cleanAll({ ...profile, ...patch });
   say(msg, 'Saving…');
   try { ok(await sb.from('invoice_settings').upsert({ id: 1, data: next }, { onConflict: 'id' })); profile = next; renderLogo(); say(msg, okText, 'good'); return true; }
   catch (err) { say(msg, 'Not saved. ' + explain(err), 'err'); }
@@ -452,6 +459,7 @@ $('bizSave').addEventListener('click', () => {
 });
 $('bankSave').addEventListener('click', () => {
   const p = Object.fromEntries(Object.entries(BANK).map(([id, f]) => [f, $(id).value.trim()]));
+  for (const f of ['bankHolder', 'bankName']) p[f] = p[f].replace(/\s+/g, ' ');
   for (const f of ['bankAccount', 'bankSwift', 'bankIfsc']) p[f] = p[f].toUpperCase().replace(/\s/g, '');
   const any = Object.values(p).some(Boolean), stop = (id, t) => { say('bankMsg', t, 'err'); $(id).focus(); };
   if (any) {
