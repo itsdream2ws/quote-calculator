@@ -89,6 +89,11 @@ for (const pay of [{ amount: 1061100, fee: 24400 }, { amount: 1036700, fee: 2440
 // Not collected yet, and Razorpay wants the amount without the fee.
 w = world(); await w.do('pay'); w.pay('order_2', { status: 'authorized', amount: 1061100 }); w.onlyCapture = 1036700;
 assert((await w.do('info')).paid); assert.strictEqual(w.calls.at(-1)[1].amount, 1036700);
+// Marked as paid by bank transfer: shown as paid and never offered for payment. Undone, it can be paid again.
+w = world(); w.inv.bank_paid_at = '2026-12-28T00:00:00Z';
+assert.deepStrictEqual((await w.do('info')).paid, { total: 1036700, at: '2026-12-28T00:00:00Z', paymentId: null, test: false });
+assert.deepStrictEqual(await w.do('pay'), { code: 200, paid: true }); assert.strictEqual(w.calls.length, 0);
+w.inv.bank_paid_at = null; assert.strictEqual((await w.do('pay')).orderId, 'order_2');
 // The payment page only warns about a fee when the prices don't already include it.
 assert.strictEqual((await world().do('info')).extra, true);
 w = world(); w.inv.data.fee.cover = true; assert.strictEqual((await w.do('info')).extra, false);

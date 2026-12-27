@@ -2,10 +2,12 @@
 -- The browser can only READ payments. They are written by the `invoice-pay` edge function,
 -- which asks Razorpay what really happened, so nobody can mark an invoice paid from a browser.
 
--- The private part of each invoice's payment page address, and when it was voided.
+-- The private part of each invoice's payment page address, and when it was voided,
+-- and when staff saw a bank transfer for it arrive.
 alter table public.invoices
   add column pay_token uuid not null default gen_random_uuid() unique,
-  add column voided_at timestamptz;
+  add column voided_at timestamptz,
+  add column bank_paid_at timestamptz;
 
 -- Not in use yet: what Razorpay charges for each way of paying, and whether that is added to the client's total.
 -- For now Razorpay adds its own fee at checkout, or it is built into the invoice prices. This is kept for Razorpay's Dynamic Convenience Fees.
@@ -72,6 +74,11 @@ begin
   if (new.total is distinct from old.total or new.voided_at is distinct from old.voided_at)
      and exists (select 1 from public.invoice_payments p where p.invoice_id = old.id and p.status = 'paid' and not p.test_mode) then
     raise exception 'This invoice has been paid, so its amount cannot be changed.';
+  end if;
+  -- Marked as paid by bank transfer: undo that first.
+  if old.bank_paid_at is not null and new.bank_paid_at is not null
+     and (new.total is distinct from old.total or new.voided_at is distinct from old.voided_at) then
+    raise exception 'This invoice is marked as paid, so its amount cannot be changed.';
   end if;
   return new;
 end

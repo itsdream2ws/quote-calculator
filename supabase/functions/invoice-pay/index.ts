@@ -13,7 +13,7 @@ const sb = createClient(url, secretKey, { auth: { persistSession: false, autoRef
 
 // deno-lint-ignore no-explicit-any
 const ok = ({ data, error }: any) => { if (error) throw new Error(error.message); return data; };
-const INVOICE = 'id, invoice_number, client_name, total, data, created_by, voided_at';
+const INVOICE = 'id, invoice_number, client_name, total, data, created_by, voided_at, bank_paid_at';
 
 const db = {
   invoiceByToken: async (t: string) => ok(await sb.from('invoices').select(INVOICE).eq('pay_token', t).maybeSingle()),

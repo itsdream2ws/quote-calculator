@@ -74,7 +74,9 @@ export function createHandler({ db, rzp, isStaff, webhookSecret, now = () => Dat
     : inv.data.currency !== 'INR' ? 'This invoice is not in rupees, so it cannot be paid online here.'
     : !(toPaise(inv.total) >= 100) ? 'There is nothing to pay on this invoice.' : '';
 
-  const paidView = (p) => p ? { total: p.total_paise, at: p.paid_at, paymentId: p.payment_id, test: p.test_mode } : null;
+  // Paid online, or staff saw the bank transfer arrive.
+  const paidView = (p, inv) => p ? { total: p.total_paise, at: p.paid_at, paymentId: p.payment_id, test: p.test_mode }
+    : inv.bank_paid_at ? { total: toPaise(inv.total), at: inv.bank_paid_at, paymentId: null, test: false } : null;
 
   async function info({ token }) {
     const inv = await load(token), d = inv.data;
@@ -84,7 +86,7 @@ export function createHandler({ db, rzp, isStaff, webhookSecret, now = () => Dat
       invoice: { number: inv.invoice_number, date: d.date, client: inv.client_name, currency: d.currency, total: base,
         items: (d.items || []).map((l) => ({ description: l.description, qty: l.qty, amount: toPaise(l.amount) })) },
       company: { name: (d.company && d.company.name) || '', logo: await db.logo(inv.created_by) },
-      paid: paidView(list.find(counts)), blocked: blocked(inv), ready: rzp.ready, testMode: rzp.ready && testMode(),
+      paid: paidView(list.find(counts), inv), blocked: blocked(inv), ready: rzp.ready, testMode: rzp.ready && testMode(),
       extra: !(d.fee && d.fee.cover) // Razorpay may add its charge on top at checkout
     };
   }
@@ -96,7 +98,7 @@ export function createHandler({ db, rzp, isStaff, webhookSecret, now = () => Dat
     const total = toPaise(inv.total);
 
     const list = await settleAll(inv.id);
-    if (list.some(counts)) return { paid: true };
+    if (list.some(counts) || inv.bank_paid_at) return { paid: true };
     // An order can only be paid once, so opening the page again must reuse it. One with an old amount is closed.
     let order = null;
     for (const p of list.filter((x) => x.status === 'open')) {

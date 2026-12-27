@@ -100,7 +100,7 @@
       </div>
       <div class="card">
         <h2>Bank transfer details</h2>
-        <p class="muted">Shown on every unpaid invoice once filled in. Clients abroad need the SWIFT code.</p>
+        <p class="muted">Shown on every unpaid invoice, with instructions for paying by SWIFT. Fill these in before you send one.</p>
         <label>Account name<input id="sHolder" autocomplete="off"></label>
         <label>Bank and branch<input id="sBank" autocomplete="off"></label>
         <label>Account number<input id="sAccount" autocomplete="off" spellcheck="false"></label>
@@ -111,7 +111,7 @@
       <div class="card">
         <h2>Razorpay payment link</h2>
         <label class="check"><input id="sPayLink" type="checkbox">Put the payment link on invoices</label>
-        <p class="muted small">Leave this off until Razorpay approves international cards. Until then invoices say a secure card payment link will follow. It is never added in test mode.</p>
+        <p class="muted small">Leave this off until Razorpay approves international cards. Until then invoices only ask for a bank transfer. The link is never added in test mode.</p>
         <p class="msg" id="linkMsg" role="status"></p>
       </div>
       <div class="card">

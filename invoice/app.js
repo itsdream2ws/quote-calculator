@@ -178,7 +178,7 @@ $('saveBtn').addEventListener('click', async () => {
 // ---------- history ----------
 const paysOf = (v) => payments.filter((p) => p.invoice_id === v.id);
 const paidOf = (v) => paysOf(v).filter((p) => p.status === 'paid' && (!p.test_mode || !server || server.testMode));
-const statusOf = (v) => paidOf(v).length ? 'Paid' : v.voided_at ? 'Cancelled' : 'Unpaid';
+const statusOf = (v) => paidOf(v).length || v.bank_paid_at ? 'Paid' : v.voided_at ? 'Cancelled' : 'Unpaid';
 // Live payments only work on a website registered with Razorpay, so the page can live elsewhere (config.js).
 function payUrl(v) {
   const u = new URL(window.QC_CONFIG.payPageUrl || 'pay.html', location.href);
@@ -236,13 +236,16 @@ function openDetail(id) {
     '<div class="big"><span>Total</span><b>' + money(toPaise(v.total), d.currency) + '</b></div>' +
     (!paid.length && inr && d.fee && d.fee.cover ? '<p class="muted small">Only you see this: your prices come to ' + money(toPaise(d.fee.want)) + ', and you receive about ' + money(received(toPaise(v.total), costRate(d.fee))) + ' if the client pays online (Razorpay fee ' + esc(feeText(d.fee)) + ').</p>' : '') +
     paid.map((p) => paidLine(p, v)).join('') +
-    (paid.length > 1 ? '<p class="note warn">This invoice was paid more than once. Refund the extra payment in Razorpay.</p>' : '') +
+    (v.bank_paid_at ? '<div class="note good"><b>Paid by bank transfer.</b> Marked on ' + esc(fmtDate(v.bank_paid_at)) + '.</div>' : '') +
+    (paid.length + (v.bank_paid_at ? 1 : 0) > 1 ? '<p class="note warn">This invoice was paid more than once. Refund the extra payment.</p>' : '') +
     (canPay ? (server && !server.ready ? '<p class="note warn">Razorpay is not connected yet, so clients can\'t pay with the link. Everything else works.</p>' : '') +
-      (server && server.testMode ? '<p class="note warn">Razorpay is in test mode, so clients can\'t pay online yet. You can still email the invoice.</p>' : '') +
+      (server && server.testMode ? '<p class="muted small">Card payment is in test mode, so the invoice asks for a bank transfer.</p>' : '') +
+      (noWayToPay(v, wantsLink()) ? '<p class="note warn">' + NO_WAY + '</p>' : '') +
       '<div class="acts"><button class="btn primary" data-act="mail">Email invoice</button>' + (linkWorks() ? '<button class="btn" data-act="share">Share payment link</button>' +
       '<a class="btn" target="_blank" rel="noopener" href="https://wa.me/' + phone + '?text=' + encodeURIComponent(text) + '">Send on WhatsApp</a>' : '') +
       '<a class="btn" target="_blank" rel="noopener" href="' + esc(payUrl(v)) + '">See what the client sees</a></div>' : '') +
     '<div class="acts"><button class="btn" data-act="pdf">PDF</button><button class="btn" data-act="png">Image (PNG)</button><button class="btn" data-act="copy">Copy as new</button>' +
+    (s === 'Unpaid' ? '<button class="btn" data-act="bankpaid">Mark as paid</button>' : v.bank_paid_at ? '<button class="btn" data-act="bankundo">Undo paid</button>' : '') +
     (s === 'Unpaid' && inr ? '<button class="btn" data-act="edit">Edit</button>' : '') +
     (s === 'Unpaid' ? '<button class="btn danger" data-act="void">Cancel invoice</button>' : '') + '</div><p class="msg" id="dMsg" role="status"></p>';
   dlg.dataset.id = id; dlg.dataset.text = text;
@@ -252,10 +255,14 @@ function openDetail(id) {
 // ---------- emailing an invoice ----------
 // The app writes the email and makes the PDF. The person sends it from their own mail app.
 let mail = null;
+const linkPart = (v) => 'You can pay securely by card here:\n' + payUrl(v);
+// Until the payment link is switched on in Settings, bank transfer is the only way to pay.
+const noWayToPay = (v, link) => statusOf(v) === 'Unpaid' && !link && !bankReady(profile) && !v.data.payment;
+const NO_WAY = 'This invoice doesn\'t tell the client how to pay. Add your bank transfer details in Settings first.';
 const bodyFor = (v, link) => ['Hello ' + v.client_name + ',',
   'Please find attached invoice ' + v.invoice_number + ' for ' + money(toPaise(v.total), v.data.currency) + (v.data.dueDate ? ', due by ' + fmtDate(v.data.dueDate) : '') + '.',
-  link ? 'You can pay securely here:\n' + payUrl(v) : 'We will send you a secure link to pay by card soon.',
-  bankReady(profile) ? 'You can also pay by bank transfer. The details are on the invoice.' : '',
+  link ? linkPart(v) : '',
+  bankReady(profile) ? (link ? 'Or pay' : 'Please pay') + ' by SWIFT bank transfer. The bank details are on the invoice. Use ' + v.invoice_number + ' as the payment reference, then reply to this email with your transfer confirmation.' : '',
   'Thank you,\n' + v.data.company.name].filter(Boolean).join('\n\n');
 function openMail(v) {
   const link = wantsLink();
@@ -265,16 +272,16 @@ function openMail(v) {
     '<label>Subject<input id="mSubject" value="' + esc('Invoice ' + v.invoice_number + ' from ' + v.data.company.name) + '"></label>' +
     '<label>Message<textarea id="mBody" rows="11">' + esc(bodyFor(v, link)) + '</textarea></label>' +
     (linkWorks() ? '<label class="check"><input id="mLink" type="checkbox"' + (link ? ' checked' : '') + '>Include the payment link</label>'
-      : '<p class="muted small">The invoice says a secure card payment link will follow, because Razorpay isn\'t taking real payments yet.</p>') +
+      : '') + (noWayToPay(v, link) ? '<p class="note warn" id="mWarn">' + NO_WAY + '</p>' : '') +
     '<div class="acts"><button class="btn primary" data-act="send" disabled>Making the PDF…</button><button class="btn" data-act="copytext">Copy message</button><button class="btn" data-act="back">Back</button></div>' +
     '<p class="msg" id="dMsg" role="status"></p>';
   dlg.scrollTop = 0;
   if ($('mLink')) $('mLink').onchange = () => {
-    const was = bodyFor(v, mail.link), now = bodyFor(v, $('mLink').checked);
-    // Keep a message the person has changed: only the payment sentence is swapped.
-    const part = (t) => t.split('\n\n')[2], text = $('mBody').value;
-    $('mBody').value = text === was ? now : text.replace(part(was), () => part(now));
-    mail.link = $('mLink').checked; prepareMail();
+    const was = bodyFor(v, mail.link), on = $('mLink').checked, text = $('mBody').value, part = linkPart(v);
+    // Keep a message the person has changed: only the link is put in or taken out.
+    $('mBody').value = text === was ? bodyFor(v, on) : on ? text + '\n\n' + part : text.replace(part, '').replace(/\n{3,}/g, '\n\n').trim();
+    if ($('mWarn')) $('mWarn').hidden = on;
+    mail.link = on; prepareMail();
   };
   prepareMail();
 }
@@ -285,7 +292,7 @@ async function prepareMail() {
   try {
     const file = await makePdf(m.v, 'pdf', link);
     if (mail !== m || m.link !== link || !b.isConnected) return; // closed or changed meanwhile
-    m.file = file; b.disabled = false; b.textContent = canShare(file) ? 'Open in my email app' : 'Download PDF and open email';
+    m.file = file; b.disabled = noWayToPay(m.v, link); b.textContent = canShare(file) ? 'Open in my email app' : 'Download PDF and open email';
   } catch (err) { if (mail === m) say('dMsg', explain(err), 'err'); }
 }
 async function sendMail() {
@@ -302,7 +309,7 @@ async function sendMail() {
 }
 const makePdf = async (v, kind, link) => {
   const unpaid = statusOf(v) === 'Unpaid', owner = await ownerOf(v);
-  return makeInvoice(v, kind, { logo: owner.logo, payUrl: link && unpaid && v.data.currency === 'INR' ? payUrl(v) : '', paid: paidOf(v)[0], bank: bankReady(profile) ? profile : null });
+  return makeInvoice(v, kind, { logo: owner.logo, payUrl: link && unpaid && v.data.currency === 'INR' ? payUrl(v) : '', paid: !unpaid && !v.voided_at, bank: bankReady(profile) ? profile : null });
 };
 
 // The prices typed by staff, if the invoice still matches them. Otherwise the prices on the invoice, as they are.
@@ -342,6 +349,15 @@ dlg.addEventListener('click', async (e) => {
       say('dMsg', 'Making the file…');
       await deliver(await makePdf(v, act, wantsLink()));
       say('dMsg', '');
+    }
+    if (act === 'bankpaid') {
+      if (!confirm('Has ' + money(toPaise(v.total), v.data.currency) + ' for ' + v.invoice_number + ' arrived in your bank account? You can undo this.')) return;
+      // Stop the card link first, so the client can't pay again.
+      if (server && server.ready && (await run('closeOrders', { invoiceId: v.id })).paid) { await reload(); openDetail(v.id); return say('dMsg', 'This invoice was already paid online, so nothing was changed.', 'err'); }
+    }
+    if (act === 'bankpaid' || act === 'bankundo') {
+      Object.assign(v, ok(await sb.from('invoices').update({ bank_paid_at: act === 'bankpaid' ? new Date().toISOString() : null }).eq('id', v.id).select().single()));
+      renderList(); openDetail(v.id); toast(act === 'bankpaid' ? 'Marked as paid' : 'Back to unpaid');
     }
     if (act === 'void') {
       if (!confirm('Cancel ' + v.invoice_number + '? It stays in your history, but the client can no longer pay it.')) return;
