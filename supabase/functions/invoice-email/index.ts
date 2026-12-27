@@ -1,4 +1,4 @@
-// Supabase edge function: emails an invoice from billing@horebtours.com, with the PDF attached, and looks there for replies.
+// Supabase edge function: emails invoices, payment confirmations and answers from billing@horebtours.com, and looks there for replies.
 // Secret (Supabase > Edge Functions > Secrets), typed by the owner: BILLING_EMAIL_PASSWORD
 // Deployed with verify_jwt off; handler.js turns away anyone who isn't logged in to the invoice app.
 // Supabase blocks ports 25 and 587, so this uses Hostinger's port 465.
@@ -20,16 +20,16 @@ const ok = ({ data, error }: any) => { if (error) throw new Error(error.message)
 const emails = () => sb.from('invoice_emails');
 
 const db = {
-  invoice: async (id: string) => ok(await sb.from('invoices').select('id, invoice_number, data, billing, voided_at, updated_at').eq('id', id).maybeSingle()),
+  invoice: async (id: string) => ok(await sb.from('invoices').select('id, invoice_number, data, billing, voided_at, bank_paid_at, updated_at').eq('id', id).maybeSingle()),
   email: async (id: string) => ok(await emails().select('*').eq('id', id).maybeSingle()),
-  lastEmail: async (invoice: string) => ok(await emails().select('*').eq('invoice_id', invoice).in('status', ['sent', 'unknown']).order('created_at', { ascending: false }).limit(1).maybeSingle()),
+  lastEmail: async (invoice: string, kind: string) => ok(await emails().select('*').eq('invoice_id', invoice).eq('kind', kind).in('status', ['sent', 'unknown']).order('created_at', { ascending: false }).limit(1).maybeSingle()),
   countSince: async (at: string) => { const { count, error } = await emails().select('id', { count: 'exact', head: true }).neq('status', 'failed').gte('created_at', at); if (error) throw new Error(error.message); return count || 0; },
   add: async (row: object) => { const { error } = await emails().insert(row); if (error && error.code !== '23505') throw new Error(error.message); return !error; },
   update: async (id: string, patch: object) => ok(await emails().update(patch).eq('id', id).select().single()),
   // A send that never reported back: nobody knows whether it went.
   expire: async (before: string) => ok(await emails().update({ status: 'unknown', error: 'No answer' }).eq('status', 'sending').lt('created_at', before)),
   // deno-lint-ignore no-explicit-any
-  sentSince: async (at: string) => ok(await emails().select('id, invoice_id, to_email, created_at, replied_at, reply_file, bounced_at, invoices(invoice_number)').in('status', ['sent', 'unknown']).gte('created_at', at).order('created_at').limit(1000)).map((e: any) => ({ ...e, number: e.invoices.invoice_number })),
+  sentSince: async (at: string) => ok(await emails().select('id, invoice_id, kind, to_email, created_at, replied_at, reply_file, bounced_at, invoices(invoice_number)').in('status', ['sent', 'unknown']).gte('created_at', at).order('created_at').limit(1000)).map((e: any) => ({ ...e, number: e.invoices.invoice_number })),
   // Takes the next turn to look in the mailbox, if one is due.
   claimCheck: async (now: string, next: string) => {
     const got = ok(await sb.from('invoice_mail_check').update({ next_at: next }).eq('id', 1).lte('next_at', now).select().maybeSingle());

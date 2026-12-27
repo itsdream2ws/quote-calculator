@@ -75,11 +75,6 @@ begin
      and exists (select 1 from public.invoice_payments p where p.invoice_id = old.id and p.status = 'paid' and not p.test_mode) then
     raise exception 'This invoice has been paid, so its amount cannot be changed.';
   end if;
-  -- Marked as paid by bank transfer: undo that first.
-  if old.bank_paid_at is not null and new.bank_paid_at is not null
-     and (new.total is distinct from old.total or new.voided_at is distinct from old.voided_at) then
-    raise exception 'This invoice is marked as paid, so its amount cannot be changed.';
-  end if;
   return new;
 end
 $$;
@@ -155,14 +150,33 @@ declare
   free boolean := auth.uid() is null or coalesce(public.invoice_role() = 'admin', false); -- no login at all: the SQL editor
   s jsonb;
 begin
+  -- A paid invoice can't be changed or deleted from the app. Only the admin login can undo the mark, and nothing else in the same step.
+  -- A payment made online can't be undone at all.
+  if auth.uid() is not null then
+    if tg_op <> 'INSERT' and old.billing and exists (select 1 from public.invoice_payments p where p.invoice_id = old.id and p.status = 'paid' and not p.test_mode) then
+      raise exception 'This invoice has been paid online, so it cannot be changed.';
+    end if;
+    if tg_op <> 'INSERT' and old.bank_paid_at is not null then
+      if tg_op = 'DELETE' or new.bank_paid_at is not null or to_jsonb(new) - 'bank_paid_at' <> to_jsonb(old) - 'bank_paid_at' then
+        raise exception 'This invoice is marked as paid, so it cannot be changed.';
+      end if;
+      if not free then raise exception 'Only the admin login can undo a paid mark.'; end if;
+    end if;
+    if tg_op = 'INSERT' and new.bank_paid_at is not null then raise exception 'Save the invoice before marking it as paid.'; end if;
+    if tg_op = 'UPDATE' and new.bank_paid_at is not null then
+      if new.voided_at is not null then raise exception 'This invoice was cancelled, so it cannot be marked as paid.'; end if;
+      if new.total is distinct from old.total or new.data is distinct from old.data then raise exception 'Save the changes before marking the invoice as paid.'; end if;
+      new.bank_paid_at := now(); -- the real time, whatever the device says
+    end if;
+  end if;
   if tg_op = 'DELETE' then
-    if not free and (old.billing or old.bank_paid_at is not null) then raise exception 'Only the admin login can delete this invoice.'; end if;
+    if not free and old.billing then raise exception 'Only the admin login can delete this invoice.'; end if;
     return old;
   end if;
   if tg_op = 'INSERT' then
     new.billing := new.data ? 'fee';
     if not free then
-      if new.bank_paid_at is not null or new.voided_at is not null then raise exception 'Only the admin login can do this.'; end if;
+      if new.voided_at is not null then raise exception 'Only the admin login can do this.'; end if;
       if new.billing then -- the business and payment text always come from the admin's settings
         select data into s from public.invoice_settings where id = 1;
         new.data := new.data || jsonb_build_object('payment', coalesce(s ->> 'payment', ''), 'terms', coalesce(s ->> 'terms', ''),
@@ -174,9 +188,7 @@ begin
   end if;
   new.billing := old.billing;
   if not free then
-    if new.bank_paid_at is distinct from old.bank_paid_at then raise exception 'Only the admin login can mark an invoice as paid.'; end if;
     if new.voided_at is distinct from old.voided_at then raise exception 'Only the admin login can cancel an invoice.'; end if;
-    if old.bank_paid_at is not null then raise exception 'This invoice is marked as paid, so it cannot be changed.'; end if;
     if old.billing then
       new.data := new.data || jsonb_build_object('payment', old.data -> 'payment', 'terms', old.data -> 'terms', 'company', old.data -> 'company');
     end if;
@@ -187,6 +199,41 @@ $$;
 revoke execute on function public.guard_invoice() from anon, authenticated, public;
 create trigger invoices_guard before insert or update or delete on public.invoices for each row execute function public.guard_invoice();
 revoke truncate on public.invoices from authenticated;
+
+-- Who marked an invoice as paid, who undid it, and when. Written only by the trigger below, and kept even if the invoice is deleted.
+create table public.invoice_paid_log (
+  id             bigint generated always as identity primary key,
+  invoice_id     text not null,
+  invoice_number text not null,
+  client_name    text not null,
+  total          numeric not null,
+  action         text not null check (action in ('paid', 'undone')),
+  by_user        uuid,
+  by_name        text not null, -- the login's name
+  at             timestamptz not null default now()
+);
+create index invoice_paid_log_invoice_idx on public.invoice_paid_log (invoice_id);
+create or replace function public.log_paid_mark()
+returns trigger
+language plpgsql security definer
+set search_path = ''
+as $$
+begin
+  if old.bank_paid_at is distinct from new.bank_paid_at then
+    insert into public.invoice_paid_log (invoice_id, invoice_number, client_name, total, action, by_user, by_name)
+    values (new.id, new.invoice_number, new.client_name, new.total, case when new.bank_paid_at is null then 'undone' else 'paid' end, auth.uid(),
+      coalesce((select split_part(u.email, '@', 1) from auth.users u where u.id = auth.uid()), 'Supabase'));
+  end if;
+  return null;
+end
+$$;
+revoke execute on function public.log_paid_mark() from anon, authenticated, public;
+create trigger invoices_paid_log after update on public.invoices for each row execute function public.log_paid_mark();
+alter table public.invoice_paid_log enable row level security;
+create policy "invoice app read" on public.invoice_paid_log for select to authenticated using ((select public.invoice_role()) is not null);
+revoke all on public.invoice_paid_log from anon, authenticated, service_role;
+grant select on public.invoice_paid_log to authenticated;
+
 alter policy "staff full access" on public.invoices
   using (case when billing then (select public.invoice_role()) is not null else (select public.is_staff()) end)
   with check (case when billing then (select public.invoice_role()) is not null else (select public.is_staff()) end);
@@ -196,6 +243,7 @@ create table public.invoice_emails (
   id         uuid primary key,
   invoice_id text not null references public.invoices (id) on delete cascade,
   to_email   text not null,
+  kind       text not null default 'invoice' check (kind in ('invoice', 'paid', 'reply')), -- the invoice, the news that it's paid, or an answer to the client
   subject    text not null,
   status     text not null default 'sending' check (status in ('sending', 'sent', 'failed', 'unknown')),
   error      text,
