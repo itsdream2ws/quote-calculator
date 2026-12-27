@@ -61,7 +61,7 @@ export const saveToSent = ({ raw, ...account }) => signedIn(account, async (comm
 });
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-const WANTED = 'FROM SUBJECT IN-REPLY-TO REFERENCES CONTENT-TYPE AUTO-SUBMITTED PRECEDENCE X-AUTOREPLY X-AUTORESPOND X-FAILED-RECIPIENTS';
+const WANTED = 'FROM REPLY-TO MESSAGE-ID SUBJECT IN-REPLY-TO REFERENCES CONTENT-TYPE AUTO-SUBMITTED PRECEDENCE X-AUTOREPLY X-AUTORESPOND X-FAILED-RECIPIENTS';
 const MOST = 500; // emails looked at in each folder, newest first
 
 // Reads who wrote to the mailbox since `since` (a Date), for replies.js. The inbox is opened read-only (EXAMINE)

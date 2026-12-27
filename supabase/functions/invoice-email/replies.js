@@ -63,6 +63,14 @@ function byNumber(sent, subject, from, at) {
   }).sort((a, b) => a.created_at.localeCompare(b.created_at)).pop();
 }
 
+// What an answer to this mail needs: who it goes to, its subject, and the ids that keep it in the same conversation.
+export function answerTo(head, from, ours, mailbox) {
+  const h = headers(head), ids = (s) => (s || '').match(/<[\x21-\x3b\x3d\x3f-\x7e]+>/g) || [];
+  const to = addressIn(h['reply-to']), subject = words(utf8(h.subject || '')).replace(/\s+/g, ' ').trim();
+  const references = [...new Set([ours, ...ids(h.references), ...ids(h['in-reply-to']), ...ids(h['message-id']).slice(0, 1)])].filter((x) => x.length <= 900);
+  return { to: to && to !== mailbox ? to : from, subject: (/^re:/i.test(subject) ? subject : 'Re: ' + (subject || 'your invoice')).slice(0, 200), references: [references[0], ...references.slice(1).slice(-19)] };
+}
+
 // Is there a file in the email? Small pictures don't count, as they are usually a signature's logo.
 export function hasFile(part) {
   if (!Array.isArray(part)) return false;

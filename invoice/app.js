@@ -2,9 +2,9 @@
 // Data lives in Supabase (tables invoices, invoice_settings, invoice_payments).
 // Two kinds of login: the admin does everything; staff make and email invoices. Hiding buttons here is only
 // for tidiness: the database refuses the rest (supabase/invoice-payments.sql).
-import { toPaise, costRate, priceWithFee, received } from '../supabase/functions/invoice-pay/fees.js?v=18';
-import { callServer, esc, money, fmtDate, isLogo, EMAIL_URL, clean, cleanAll } from './shared.js?v=18';
-import { makeInvoice, loadPdf, deliver, download, canShare } from './document.js?v=18';
+import { toPaise, costRate, priceWithFee, received } from '../supabase/functions/invoice-pay/fees.js?v=19';
+import { callServer, esc, money, fmtDate, isLogo, EMAIL_URL, clean, cleanAll } from './shared.js?v=19';
+import { makeInvoice, loadPdf, deliver, download, canShare } from './document.js?v=19';
 
 const $ = (id) => document.getElementById(id);
 const cfg = window.QC_CONFIG;
@@ -12,7 +12,7 @@ const sb = window.supabase.createClient(cfg.supabaseUrl, cfg.supabaseKey, { auth
 const DRAFT = 'inv.draft';
 const CARDS = cfg.cardPayments === true; // Razorpay: off in config.js means bank transfer only
 
-let user = null, admin = false, invoices = [], payments = [], emails = [], profile = {}, server = null, post = null;
+let user = null, admin = false, invoices = [], payments = [], emails = [], paidLog = [], profile = {}, server = null, post = null;
 let draft = null, saving = false;
 
 // ---------- small things ----------
@@ -220,7 +220,7 @@ function renderList() {
 $('hSearch').addEventListener('input', renderList); $('hStatus').addEventListener('change', renderList);
 $('list').addEventListener('click', (e) => { const b = e.target.closest('[data-id]'); if (b) openDetail(b.dataset.id); });
 async function reload() {
-  [invoices, payments, emails] = await Promise.all([fetchAll('invoices', 'id'), fetchAll('invoice_payments', 'id'), fetchAll('invoice_emails', 'id')]);
+  [invoices, payments, emails, paidLog] = await Promise.all([fetchAll('invoices', 'id'), fetchAll('invoice_payments', 'id'), fetchAll('invoice_emails', 'id'), fetchAll('invoice_paid_log', 'id')]);
   renderList(); remember();
 }
 async function checkPayments(loud) {
@@ -255,8 +255,8 @@ function openDetail(id) {
     (admin && !paid.length && inr && d.fee && d.fee.cover ? '<p class="muted small">Only you see this: your prices come to ' + money(toPaise(d.fee.want)) + ', and you receive about ' + money(received(toPaise(v.total), costRate(d.fee))) + ' if the client pays online (Razorpay fee ' + esc(feeText(d.fee)) + ').</p>' : '') +
     paid.map((p) => paidLine(p, v)).join('') +
     emailedLine(v) +
-    (lastReply(v.id) ? '<div id="reply"><p class="muted small">Opening the reply…</p></div>' + (s === 'Unpaid' ? '<p class="muted small">A reply isn\'t proof of payment. Check that the money is in your bank account.</p>' : '') : '') +
-    (v.bank_paid_at ? '<div class="note good"><b>Paid by bank transfer.</b> Marked on ' + esc(fmtDate(v.bank_paid_at)) + '.</div>' : '') +
+    (lastReply(v.id) ? '<div id="reply"><p class="muted small">Opening the reply…</p></div>' + (s === 'Unpaid' ? '<p class="muted small">A reply isn\'t proof of payment. Check that the money is in your bank account.</p>' : '') : '') + answerLine(v) +
+    (v.bank_paid_at ? '<div class="note good"><b>Paid by bank transfer.</b> Marked on ' + esc(fmtDate(v.bank_paid_at)) + '.</div>' : '') + paidEmailLine(v) + paidRecord(v) +
     (paid.length + (v.bank_paid_at ? 1 : 0) > 1 ? '<p class="note warn">This invoice was paid more than once. Refund the extra payment.</p>' : '') +
     (canPay ? (server && !server.ready ? '<p class="note warn">Razorpay is not connected yet, so clients can\'t pay with the link. Everything else works.</p>' : '') +
       (server && server.testMode ? '<p class="muted small">Card payment is in test mode, so the invoice asks for a bank transfer.</p>' : '') +
@@ -265,9 +265,9 @@ function openDetail(id) {
       '<a class="btn" target="_blank" rel="noopener" href="https://wa.me/' + phone + '?text=' + encodeURIComponent(text) + '">Send on WhatsApp</a>' : '') +
       (CARDS ? '<a class="btn" target="_blank" rel="noopener" href="' + esc(payUrl(v)) + '">See what the client sees</a>' : '') + '</div>' : '') +
     '<div class="acts"><button class="btn" data-act="pdf">PDF</button><button class="btn" data-act="png">Image (PNG)</button><button class="btn" data-act="copy">Copy as new</button>' +
-    (!admin ? '' : s === 'Unpaid' ? '<button class="btn" data-act="bankpaid">Mark as paid</button>' : v.bank_paid_at ? '<button class="btn" data-act="bankundo">Undo paid</button>' : '') +
+    (s === 'Unpaid' ? '<button class="btn" data-act="bankpaid">Mark as paid</button>' : v.bank_paid_at ? '<button class="btn" data-act="paidmail">' + (lastEmail(v.id, 'paid') ? 'Send payment email again' : 'Send payment email') + '</button>' + (admin ? '<button class="btn danger" data-act="bankundo">Undo paid</button>' : '') : '') +
     (s === 'Unpaid' && inr ? '<button class="btn" data-act="edit">Edit</button>' : '') +
-    (admin && s === 'Unpaid' ? '<button class="btn danger" data-act="void">Cancel invoice</button>' : '') + '</div><p class="msg" id="dMsg" role="status"></p>';
+    (admin && s === 'Unpaid' ? '<button class="btn danger" data-act="void">Cancel invoice</button>' : '') + (lastEmail(v.id) && !lastEmail(v.id).bounced_at && !lastReply(v.id) ? '<button class="btn" data-act="write">Write to client</button>' : '') + '</div><p class="msg" id="dMsg" role="status"></p>';
   dlg.dataset.id = id; dlg.dataset.text = text;
   if (!dlg.open) dlg.showModal();
   showReply(v);
@@ -281,18 +281,29 @@ const canPost = () => !!(post && post.ready);
 // Can the server send from the billing mailbox? Remembers the answer, and asks again if there wasn't one.
 let asking = null;
 const askPost = () => asking || (asking = run('status', {}, EMAIL_URL).catch(() => null).then((r) => { post = r; asking = null; remember(); }));
-const lastEmail = (id) => emails.filter((m) => m.invoice_id === id && (m.status === 'sent' || m.status === 'unknown')).sort((a, b) => a.created_at.localeCompare(b.created_at)).pop();
+const lastEmail = (id, kind = 'invoice') => emails.filter((m) => m.invoice_id === id && (m.kind || 'invoice') === kind && (m.status === 'sent' || m.status === 'unknown')).sort((a, b) => a.created_at.localeCompare(b.created_at)).pop();
 const lastReply = (id) => emails.filter((m) => m.invoice_id === id && m.replied_at).sort((a, b) => a.replied_at.localeCompare(b.replied_at)).pop();
 const when = (iso) => new Date(iso).toLocaleString('en-GB', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
 const emailedLine = (v) => { const m = lastEmail(v.id);
   return !m ? '' : m.bounced_at ? '<p class="note warn">The email to ' + esc(m.to_email) + ' was not delivered. Check the address, then send it again.</p>' : m.status === 'sent' ? '<p class="muted small">Emailed to ' + esc(m.to_email) + ' on ' + esc(when(m.sent_at || m.created_at)) + '.</p>'
     : '<p class="note warn">An email to ' + esc(m.to_email) + ' on ' + esc(when(m.created_at)) + ' may not have gone. Check the Sent folder.</p>'; };
+const paidEmailLine = (v) => { const m = lastEmail(v.id, 'paid');
+  return !m ? '' : m.bounced_at ? '<p class="note warn">The payment email to ' + esc(m.to_email) + ' was not delivered.</p>' : m.status === 'sent' ? '<p class="muted small">Payment email sent to ' + esc(m.to_email) + ' on ' + esc(when(m.sent_at || m.created_at)) + '.</p>'
+    : '<p class="note warn">The payment email to ' + esc(m.to_email) + ' may not have gone. Check the Sent folder.</p>'; };
+// Every time this invoice was marked as paid or that was undone. The database writes this, so nobody can change it here.
+const paidRecord = (v) => { const all = paidLog.filter((x) => x.invoice_id === v.id);
+  return all.length ? '<p class="muted small">' + all.map((x) => (x.action === 'paid' ? 'Marked as paid' : 'Paid mark undone') + ' by ' + esc(x.by_name) + ' on ' + esc(when(x.at)) + '.').join('<br>') + '</p>' : ''; };
+// Has someone written back since the client's last reply?
+const lastAnswer = (v) => { const m = lastEmail(v.id, 'reply'), r = lastReply(v.id); return m && r && m.created_at > r.replied_at ? m : null; };
+const answerLine = (v) => { const m = lastEmail(v.id, 'reply');
+  return !m ? '' : m.bounced_at ? '<p class="note warn">Your reply to ' + esc(m.to_email) + ' was not delivered.</p>' : m.status === 'sent' ? '<p class="muted small">You last replied to ' + esc(m.to_email) + ' on ' + esc(when(m.sent_at || m.created_at)) + '.</p>'
+    : '<p class="note warn">Your reply to ' + esc(m.to_email) + ' may not have gone. Check the Sent folder.</p>'; };
 // The same news in one line for the History list, so nobody emails a client twice.
-const mailMark = (v) => { const m = lastEmail(v.id), r = lastReply(v.id);
-  return r ? '<small class="mark sent">↩ Replied ' + esc(when(r.replied_at)) + (r.reply_file ? ', with a file' : '') + '</small>' : m && m.bounced_at ? '<small class="mark unsure">Not delivered. Check the email address</small>' : !m ? (statusOf(v) === 'Cancelled' ? '' : '<small class="mark">Not emailed yet</small>') : m.status === 'sent' ? '<small class="mark sent">✓ Emailed ' + esc(when(m.sent_at || m.created_at)) + '</small>'
+const mailMark = (v) => { const m = lastEmail(v.id), r = lastReply(v.id), a = lastAnswer(v);
+  return a && a.status === 'sent' && !a.bounced_at ? '<small class="mark sent">✓ You replied ' + esc(when(a.sent_at || a.created_at)) + '</small>' : r ? '<small class="mark sent">↩ Replied ' + esc(when(r.replied_at)) + (r.reply_file ? ', with a file' : '') + '</small>' : m && m.bounced_at ? '<small class="mark unsure">Not delivered. Check the email address</small>' : !m ? (statusOf(v) === 'Cancelled' ? '' : '<small class="mark">Not emailed yet</small>') : m.status === 'sent' ? '<small class="mark sent">✓ Emailed ' + esc(when(m.sent_at || m.created_at)) + '</small>'
     : '<small class="mark unsure">Email may not have gone, check the Sent folder</small>'; };
-const againText = (m) => (m.unsure ? 'An email to ' + m.to + ' may already have gone on ' : 'This invoice was already emailed to ' + m.to + ' on ') + when(m.at) + '. Send it again?';
-const sendLabel = (v) => lastEmail(v.id) ? 'Send again' : 'Send invoice';
+const againText = (m, kind) => (m.unsure ? 'An email to ' + m.to + ' may already have gone on ' : (kind === 'paid' ? 'The payment email was already sent to ' : 'This invoice was already emailed to ') + m.to + ' on ') + when(m.at) + '. Send it again?';
+const sendLabel = (m) => m.kind === 'reply' ? (m.replied ? 'Send reply' : 'Send') : lastEmail(m.v.id, m.kind) ? 'Send again' : m.kind === 'paid' ? 'Send email' : 'Send invoice';
 const linkPart = (v) => 'You can also pay by card here:\n' + payUrl(v);
 // Until the payment link is switched on in Settings, bank transfer is the only way to pay.
 const noWayToPay = (v, link) => statusOf(v) === 'Unpaid' && !link && !bankReady(profile) && !v.data.payment;
@@ -341,21 +352,22 @@ async function showReply(v) {
     if (!opened.has(key)) opened.set(key, run('reply', { invoiceId: v.id }, EMAIL_URL).then((x) => x.replies.map((p) => ({ ...p, files: p.files.map(({ name, type, base64 }) =>
       ({ name, type, url: URL.createObjectURL(new Blob([Uint8Array.from(atob(base64), (c) => c.charCodeAt(0))], { type })) })) }))));
     const all = await opened.get(key); if (!here()) return;
-    box.innerHTML = all.map(replyCard).join('') || '<p class="note">The reply is no longer in the billing inbox. It may have been moved or deleted.</p>';
+    box.innerHTML = all.map((p, n) => replyCard(p, n)).join('') || '<p class="note">The reply is no longer in the billing inbox. It may have been moved or deleted.</p>';
   } catch (err) { opened.delete(key); if (here()) box.innerHTML = '<p class="note warn">' + esc(explain(err)) + '</p>'; }
 }
 // What the client wrote is shown as plain text. Their files are only ever pictures or PDFs, checked by the server.
-const replyCard = (p) => '<div class="reply"><p><b>Reply from ' + esc(p.from) + '</b><br><span class="muted small">' + esc(when(p.at)) + (p.spam ? ', found in the Spam folder' : '') + '</span></p>' +
+const replyCard = (p, n) => '<div class="reply"><p><b>Reply from ' + esc(p.from) + '</b><br><span class="muted small">' + esc(when(p.at)) + (p.spam ? ', found in the Spam folder' : '') + '</span></p>' +
   (p.from !== p.sentTo.toLowerCase() ? '<p class="note warn">This came from a different address. You sent the invoice to ' + esc(p.sentTo) + '. Make sure it is really your client.</p>' : '') +
   (p.tooBig ? '<p class="muted">This reply is too big to show here. Open it in the billing inbox.</p>' : p.text ? '<p class="words">' + esc(p.text) + '</p>' : p.files.length || p.others.length ? '' : '<p class="muted">No message.</p>') +
   p.files.map((f) => '<a href="' + f.url + '" target="_blank" rel="noopener">' + (f.type === 'application/pdf' ? 'Open ' + esc(f.name) : '<img src="' + f.url + '" alt="' + esc(f.name) + '">') + '</a>').join('') +
-  (p.others.length ? '<p class="muted small">Also attached, open in the billing inbox: ' + esc(p.others.join(', ')) + '</p>' : '') + '</div>';
+  (p.others.length ? '<p class="muted small">Also attached, open in the billing inbox: ' + esc(p.others.join(', ')) + '</p>' : '') +
+  '<div class="acts"><button class="btn" data-act="answer" data-n="' + n + '">Reply</button></div></div>';
 
 async function openMail(v) {
   // Sending may only have been unreachable when the app started, so ask again before falling back.
   if (!canPost()) { say('dMsg', 'One moment…'); await askPost(); if (!dlg.open || dlg.dataset.id !== v.id) return; }
   const link = wantsLink();
-  mail = { v, link, file: null, id: crypto.randomUUID() };
+  mail = { kind: 'invoice', v, link, file: null, id: crypto.randomUUID() };
   dlg.innerHTML = '<div class="dhead"><h2 id="dTitle">Email ' + esc(v.invoice_number) + '</h2><button class="x" data-act="close" aria-label="Close">×</button></div>' +
     (canPost() ? '<p class="muted small">From ' + esc(post.mailbox) + ', with the PDF attached. Replies go there too.</p>' : '<p class="note warn">The app can\'t reach the billing mailbox right now, so nothing can be sent from it. Check the internet, then press Try again.</p>') + emailedLine(v) +
     '<label>To<input id="mTo" type="email" inputmode="email" autocomplete="off" value="' + esc(v.data.billTo.email || '') + '"></label>' +
@@ -378,25 +390,28 @@ async function openMail(v) {
 // Made ahead of the tap: phones only open the share sheet straight after a tap.
 async function prepareMail() {
   const m = mail, link = m.link, own = dlg.querySelector('[data-act=send]'), b = dlg.querySelector('[data-act=post]');
-  own.disabled = true; if (b) { b.disabled = true; b.textContent = 'Making the PDF…'; } m.file = null;
+  if (own) own.disabled = true; if (b) { b.disabled = true; b.textContent = 'Making the PDF…'; } m.file = null;
   try {
     const file = await makePdf(m.v, 'pdf', link);
-    if (mail !== m || m.link !== link || !own.isConnected) return; // closed or changed meanwhile
-    m.file = file; own.disabled = noWayToPay(m.v, link); if (b) { b.disabled = own.disabled; b.textContent = sendLabel(m.v); }
+    if (mail !== m || m.link !== link || !(own || b).isConnected) return; // closed or changed meanwhile
+    m.file = file; const stop = noWayToPay(m.v, link); if (own) own.disabled = stop; if (b) { b.disabled = stop; b.textContent = sendLabel(m); }
   } catch (err) { if (mail === m) say('dMsg', explain(err), 'err'); }
 }
 const toBase64 = (file) => new Promise((done, no) => { const f = new FileReader(); f.onload = () => done(f.result.split(',')[1]); f.onerror = () => no(new Error('The PDF could not be read.')); f.readAsDataURL(file); });
+const isAddress = (to) => /^[^\s@,?&]+@[^\s@,?&]+\.[^\s@,?&]+$/.test(to);
 async function postMail(again) {
-  const m = mail, b = dlg.querySelector('[data-act=post]'), to = $('mTo').value.trim();
+  const m = mail, b = dlg.querySelector('[data-act=post]'), to = m.to || $('mTo').value.trim();
   if (m.busy) return;
-  if (!/^[^\s@,?&]+@[^\s@,?&]+\.[^\s@,?&]+$/.test(to)) { say('dMsg', 'Enter the client\'s email address.', 'err'); return $('mTo').focus(); }
+  if (!m.to && !isAddress(to)) { say('dMsg', 'Enter the client\'s email address.', 'err'); return $('mTo').focus(); }
+  if (!$('mBody').value.trim()) { say('dMsg', 'Write a message first.', 'err'); return $('mBody').focus(); }
   const all = [...dlg.querySelectorAll('.acts button, input, textarea')], here = () => mail === m && b.isConnected;
   m.busy = true; all.forEach((x) => { x.disabled = true; }); b.textContent = 'Sending…'; say('dMsg', 'Sending. Keep this open.');
   let ask = null;
   try {
-    // The same id on every try, so a retry after a lost connection can't send the invoice twice.
-    const r = await run('send', { sendId: m.id, invoiceId: m.v.id, updatedAt: m.v.updated_at, to, subject: $('mSubject').value, text: $('mBody').value, pdf: await toBase64(m.file), again }, EMAIL_URL);
-    emails = await fetchAll('invoice_emails', 'id').catch(() => [...emails, { invoice_id: m.v.id, to_email: r.to, status: 'sent', sent_at: r.at, created_at: r.at }]);
+    // The same id on every try, so a retry after a lost connection can't send it twice.
+    const r = await run('send', { kind: m.kind, sendId: m.id, invoiceId: m.v.id, updatedAt: m.v.updated_at, to, subject: m.subject || $('mSubject').value, text: $('mBody').value, references: m.references, pdf: m.file ? await toBase64(m.file) : undefined, again }, EMAIL_URL);
+    if (m.key) answers.delete(m.key);
+    emails = await fetchAll('invoice_emails', 'id').catch(() => [...emails, { kind: m.kind, invoice_id: m.v.id, to_email: r.to, status: 'sent', sent_at: r.at, created_at: r.at }]);
     renderList();
     remember(); toast('Sent to ' + r.to);
     if (here()) { openDetail(m.v.id); say('dMsg', 'Sent to ' + r.to + '.' + (r.copied === false ? ' A copy could not be saved in the Sent folder.' : ''), 'good'); }
@@ -408,16 +423,16 @@ async function postMail(again) {
     else toast(m.v.invoice_number + ': ' + explain(err));
   } finally {
     m.busy = false;
-    if (here()) { all.forEach((x) => { x.disabled = false; }); b.textContent = sendLabel(m.v); }
+    if (here()) { all.forEach((x) => { x.disabled = false; }); b.textContent = sendLabel(m); }
   }
   if (ask && here()) {
     say('dMsg', '');
-    if (confirm(againText(ask))) return postMail(true);
+    if (confirm(againText(ask, m.kind))) return postMail(true);
   }
 }
 async function sendMail() {
   const to = $('mTo').value.trim(), subject = $('mSubject').value.trim(), text = $('mBody').value;
-  if (!/^[^\s@,?&]+@[^\s@,?&]+\.[^\s@,?&]+$/.test(to)) { say('dMsg', 'Enter the client\'s email address.', 'err'); return $('mTo').focus(); }
+  if (!isAddress(to)) { say('dMsg', 'Enter the client\'s email address.', 'err'); return $('mTo').focus(); }
   const before = lastEmail(mail.v.id);
   if (before && !before.bounced_at && !confirm(againText({ to: before.to_email, at: before.sent_at || before.created_at, unsure: before.status === 'unknown' }))) return;
   if (canShare(mail.file)) {
@@ -429,9 +444,99 @@ async function sendMail() {
   location.href = 'mailto:' + encodeURIComponent(to).replace('%40', '@') + '?subject=' + encodeURIComponent(subject) + '&body=' + encodeURIComponent(text.replace(/\n/g, '\r\n'));
   say('dMsg', 'Attach ' + mail.file.name + ' from your Downloads, then press send. If no email opened, use Copy message and paste it into your webmail.', 'good');
 }
+// ---------- an invoice is paid ----------
+const paidTo = (v) => { const m = lastEmail(v.id); return m && !m.bounced_at ? m.to_email : v.data.billTo.email || ''; };
+const paidBody = (v) => ['Dear guest,', 'We\'ve received your payment of ' + money(toPaise(v.total), v.data.currency) + ' for invoice ' + v.invoice_number + '. Thank you! Your paid invoice is attached.',
+  'If you need anything, just reply to this email and we\'ll be happy to help.', 'Warm regards,\n' + v.data.company.name].join('\n\n');
+const paidFields = (v) => '<label>To<input id="mTo" type="email" inputmode="email" autocomplete="off" value="' + esc(paidTo(v)) + '"></label><label>Message<textarea id="mBody" rows="9">' + esc(paidBody(v)) + '</textarea></label>';
+// "85000", "85,000", "Rs 85,000.00" and "₹85,000" are all the same amount.
+const typedPaise = (s) => { const t = String(s).replace(/^\s*(₹|rs\.?|inr)/i, '').replace(/[,\s]/g, ''); return /^\d+(\.\d{1,2})?$/.test(t) ? toPaise(t) : NaN; };
+// Only the admin can undo it, so the amount has to be typed first.
+function openPaid(v) {
+  mail = { kind: 'mark', v };
+  const m = lastEmail(v.id, 'paid'), told = !!m && !m.bounced_at; // marked before, then undone
+  dlg.innerHTML = '<div class="dhead"><h2 id="dTitle">Mark ' + esc(v.invoice_number) + ' as paid</h2><button class="x" data-act="close" aria-label="Close">×</button></div>' +
+    '<p><b>' + esc(v.client_name) + '</b><br>' + money(toPaise(v.total), v.data.currency) + '</p>' +
+    '<p class="note warn"><b>Check that the money is in the bank account first.</b> ' + (admin ? 'Every paid mark and undo is recorded.' : 'Only the admin can undo this.') + '</p>' +
+    '<label>Type the amount you received<input id="pAmount" inputmode="decimal" autocomplete="off"></label>' +
+    '<label class="check"><input id="pEmail" type="checkbox"' + (paidTo(v) && !told ? ' checked' : '') + '' + (told ? '>Email the client again' : '>Email the client that you\'ve received it') + '</label>' + paidEmailLine(v) + '<div id="pMail">' + paidFields(v) + '<p class="muted small">An email can\'t be taken back once it\'s sent.</p></div>' +
+    '<div class="acts"><button class="btn primary" data-act="paidyes" disabled></button><button class="btn" data-act="back">Back</button></div><p class="msg" id="dMsg" role="status"></p>';
+  dlg.scrollTop = 0;
+  const b = dlg.querySelector('[data-act=paidyes]'), look = () => { $('pMail').hidden = !$('pEmail').checked; b.textContent = $('pEmail').checked ? 'Mark as paid and email' : 'Mark as paid'; b.disabled = !$('pAmount').value.trim(); };
+  $('pEmail').onchange = look; $('pAmount').oninput = () => { say('dMsg', ''); look(); }; look(); $('pAmount').focus();
+}
+async function markPaid(v) {
+  const m = mail, total = money(toPaise(v.total), v.data.currency), wants = $('pEmail').checked, to = $('mTo').value.trim(), text = $('mBody').value;
+  if (m.busy) return;
+  if (typedPaise($('pAmount').value) !== toPaise(v.total)) { say('dMsg', 'That isn\'t the amount on this invoice, which is ' + total + '. Check that you opened the right one. If bank charges made it arrive a little short and you accept it as paid in full, type ' + total + '.', 'err'); return $('pAmount').focus(); }
+  if (wants && !isAddress(to)) { say('dMsg', 'Enter the client\'s email address, or untick the email.', 'err'); return $('mTo').focus(); }
+  if (wants && !text.trim()) { say('dMsg', 'Write a message, or untick the email.', 'err'); return $('mBody').focus(); }
+  const all = [...dlg.querySelectorAll('.acts button, input, textarea')], here = () => mail === m && dlg.open;
+  m.busy = true; all.forEach((x) => { x.disabled = true; }); say('dMsg', 'Marking as paid…');
+  try {
+    // Stop the card link first, so the client can't pay again.
+    if (server && server.ready && (await run('closeOrders', { invoiceId: v.id })).paid) { await reload(); if (here()) { openDetail(v.id); say('dMsg', 'This invoice was already paid online, so nothing was changed.', 'err'); } return; }
+    // Only if it is still the invoice on the screen: someone may have changed its amount on another device.
+    const row = ok(await sb.from('invoices').update({ bank_paid_at: new Date().toISOString() }).eq('id', v.id).eq('updated_at', v.updated_at).select().maybeSingle());
+    if (!row) { await reload(); if (here()) { openDetail(v.id); say('dMsg', 'This invoice was changed on another device, so nothing was marked. Check it, then try again.', 'err'); } return; }
+    Object.assign(v, row); renderList(); toast('Marked as paid');
+    paidLog = await fetchAll('invoice_paid_log', 'id').catch(() => paidLog); remember();
+  } catch (err) {
+    m.busy = false; if (here()) { all.forEach((x) => { x.disabled = false; }); say('dMsg', explain(err), 'err'); } else toast(v.invoice_number + ': ' + explain(err));
+    return;
+  }
+  if (!here()) { if (wants) toast(v.invoice_number + ' is paid. The email was not sent because you closed it.'); return; }
+  if (!wants) return openDetail(v.id);
+  // The box was ticked with any earlier payment email in view, so there is nothing more to ask.
+  await openPaidMail(v, to, text); if (mail && mail.kind === 'paid' && mail.v === v && mail.file && dlg.open) return postMail(true);
+}
+function openPaidMail(v, to, text) {
+  mail = { kind: 'paid', v, link: false, file: null, id: crypto.randomUUID(), subject: 'Payment received for invoice ' + v.invoice_number };
+  dlg.innerHTML = '<div class="dhead"><h2 id="dTitle">Payment email</h2><button class="x" data-act="close" aria-label="Close">×</button></div>' +
+    '<p class="note good"><b>' + esc(v.invoice_number) + ' is marked as paid.</b></p>' + paidEmailLine(v) + paidFields(v) +
+    '<div class="acts"><button class="btn primary" data-act="post" disabled>Making the PDF…</button><button class="btn" data-act="back">Back</button></div><p class="msg" id="dMsg" role="status"></p>';
+  if (to !== undefined) { $('mTo').value = to; $('mBody').value = text; }
+  dlg.scrollTop = 0;
+  return prepareMail();
+}
+
+// ---------- writing to a client ----------
+const answers = new Map(); // what was typed but not sent, so that closing the invoice doesn't lose it
+const signed = (v, ...parts) => ['Dear guest,', ...parts, 'Warm regards,\n' + v.data.company.name].join('\n\n');
+const lateBody = (v, replied) => signed(v, (replied ? 'Thank you so much for sending this! ' : '') + 'Your payment is still on its way to us, which is completely normal, as bank transfers can take a few days.',
+  'There\'s nothing you need to do for now. We\'ll email you as soon as it arrives.', 'If you have any questions, we\'re always happy to help.');
+async function openAnswer(v, n) {
+  const p = ((await opened.get(v.id + lastReply(v.id).replied_at)) || [])[n];
+  if (p) openWrite(v, { ...p.answer, sentTo: p.sentTo, text: p.text, replied: true });
+}
+// Nothing has come back yet: write in the conversation that the invoice email started.
+async function openFirst(v) {
+  const m = lastEmail(v.id); if (!m) return;
+  if (!canPost()) { say('dMsg', 'One moment…'); await askPost(); if (!dlg.open || dlg.dataset.id !== v.id) return; }
+  if (!canPost()) return say('dMsg', 'The app can\'t reach the billing mailbox right now. Try again in a minute.', 'err');
+  openWrite(v, { to: m.to_email, sentTo: m.to_email, subject: 'Re: ' + m.subject, references: ['<' + m.id + '@' + post.mailbox.split('@')[1] + '>'], text: '' });
+}
+function openWrite(v, a) {
+  const key = a.references.at(-1), empty = signed(v, ''), late = lateBody(v, a.replied);
+  mail = { kind: 'reply', v, id: crypto.randomUUID(), to: a.to, subject: a.subject, references: a.references, key, replied: a.replied };
+  dlg.innerHTML = '<div class="dhead"><h2 id="dTitle">' + (a.replied ? 'Reply to the client' : 'Write to the client') + '</h2><button class="x" data-act="close" aria-label="Close">×</button></div>' +
+    '<p>To <b class="addr">' + esc(a.to) + '</b><br><span class="muted small">About ' + esc(v.invoice_number) + ', ' + esc(v.client_name) + '. It goes from the billing address, in the same email conversation.</span></p>' +
+    (a.to.toLowerCase() !== a.sentTo.toLowerCase() ? '<p class="note warn"><b>This isn\'t the address you sent the invoice to</b>, which was ' + esc(a.sentTo) + '. Make sure it is really your client.</p>' : '') +
+    (a.text ? '<div class="reply"><p class="words">' + esc(a.text.length > 600 ? a.text.slice(0, 600) + '…' : a.text) + '</p></div>' : '') +
+    (statusOf(v) === 'Unpaid' ? '<div class="acts"><button class="btn" data-act="late">Use the "payment hasn\'t arrived" text</button></div>' : '') +
+    '<label>Your message<textarea id="mBody" rows="10">' + esc(answers.has(key) ? answers.get(key) : empty) + '</textarea></label>' +
+    '<div class="acts"><button class="btn primary" data-act="post">' + sendLabel(mail) + '</button><button class="btn" data-act="back">Back</button></div><p class="msg" id="dMsg" role="status"></p>';
+  const box = $('mBody'), fill = (text) => { box.value = text; answers.set(key, text); }; box.oninput = () => answers.set(key, box.value);
+  if (statusOf(v) === 'Unpaid') dlg.querySelector('[data-act=late]').onclick = () => { if (box.value.trim() === empty.trim() || box.value === late || confirm('Replace what you typed?')) fill(late); };
+  dlg.scrollTop = 0; if (!answers.has(key)) { box.focus(); box.setSelectionRange(13, 13); }
+}
+
+// What a paid invoice says: how much, and when.
+const paidFor = (v) => { const p = paidOf(v)[0];
+  return p ? { amount: p.total_paise, at: p.paid_at } : v.bank_paid_at ? { amount: toPaise(v.total), at: v.bank_paid_at } : null; };
 const makePdf = async (v, kind, link) => {
   const unpaid = statusOf(v) === 'Unpaid', owner = await ownerOf(v);
-  return makeInvoice(v, kind, { logo: owner.logo, payUrl: link && unpaid && v.data.currency === 'INR' ? payUrl(v) : '', paid: !unpaid && !v.voided_at, bank: bankReady(profile) ? profile : null });
+  return makeInvoice(v, kind, { logo: owner.logo, payUrl: link && unpaid && v.data.currency === 'INR' ? payUrl(v) : '', paid: paidFor(v), bank: bankReady(profile) ? profile : null });
 };
 
 // The prices typed by staff, if the invoice still matches them. Otherwise the prices on the invoice, as they are.
@@ -460,9 +565,14 @@ dlg.addEventListener('click', async (e) => {
   if (act === 'edit') return startFrom({ id: v.id, number: v.invoice_number, ...toDraft(v) });
   if (act === 'copy') return startFrom({ id: null, ...toDraft(v), fee: null, date: today(), due: '' });
   if (act === 'mail') return openMail(v);
+  if (act === 'bankpaid') return openPaid(v);
+  if (act === 'paidyes') return markPaid(v);
+  if (act === 'paidmail') return openPaidMail(v);
+  if (act === 'answer') return openAnswer(v, Number(b.dataset.n));
+  if (act === 'write') return openFirst(v);
   if (act === 'back') return openDetail(v.id);
   if (act === 'send') return sendMail();
-  if (act === 'post') return postMail(!!(lastEmail(v.id) || {}).bounced_at); // it never arrived, so there is nothing to warn about
+  if (act === 'post') return postMail(!!(lastEmail(v.id, mail.kind) || {}).bounced_at); // it never arrived, so there is nothing to warn about
   if (act === 'copytext') {
     try { await navigator.clipboard.writeText($('mBody').value); say('dMsg', 'Message copied.', 'good'); } catch (err) { $('mBody').select(); say('dMsg', 'Press copy on your keyboard.'); }
     return;
@@ -479,14 +589,12 @@ dlg.addEventListener('click', async (e) => {
       await deliver(await makePdf(v, act, wantsLink()));
       say('dMsg', '');
     }
-    if (act === 'bankpaid') {
-      if (!confirm('Has ' + money(toPaise(v.total), v.data.currency) + ' for ' + v.invoice_number + ' arrived in your bank account? You can undo this.')) return;
-      // Stop the card link first, so the client can't pay again.
-      if (server && server.ready && (await run('closeOrders', { invoiceId: v.id })).paid) { await reload(); openDetail(v.id); return say('dMsg', 'This invoice was already paid online, so nothing was changed.', 'err'); }
-    }
-    if (act === 'bankpaid' || act === 'bankundo') {
-      Object.assign(v, ok(await sb.from('invoices').update({ bank_paid_at: act === 'bankpaid' ? new Date().toISOString() : null }).eq('id', v.id).select().single()));
-      renderList(); remember(); openDetail(v.id); toast(act === 'bankpaid' ? 'Marked as paid' : 'Back to unpaid');
+    if (act === 'bankundo') {
+      const m = lastEmail(v.id, 'paid');
+      if (!confirm('Undo the paid mark on ' + v.invoice_number + '? It goes back to unpaid, and the undo is recorded.' + (m && !m.bounced_at ? ' The payment email sent to ' + m.to_email + ' can\'t be taken back.' : ''))) return;
+      Object.assign(v, ok(await sb.from('invoices').update({ bank_paid_at: null }).eq('id', v.id).select().single()));
+      paidLog = await fetchAll('invoice_paid_log', 'id').catch(() => paidLog);
+      renderList(); remember(); openDetail(v.id); toast('Back to unpaid');
     }
     if (act === 'void') {
       if (!confirm('Cancel ' + v.invoice_number + '? It stays in your history, but the client can no longer pay it.')) return;
@@ -615,10 +723,10 @@ const COPY = 'inv.copy';
 const forget = () => localStorage.removeItem(COPY);
 function remember() {
   if (!user || !isFresh) return;
-  try { localStorage.setItem(COPY, JSON.stringify({ of: user.id, admin, profile, invoices, payments, emails, post })); } catch (e) { forget(); } // no room: open the slower way
+  try { localStorage.setItem(COPY, JSON.stringify({ of: user.id, admin, profile, invoices, payments, emails, paidLog, post })); } catch (e) { forget(); } // no room: open the slower way
 }
 function lastKnown(id) {
-  try { const c = JSON.parse(localStorage.getItem(COPY)); return c && c.of === id && Array.isArray(c.invoices) && Array.isArray(c.emails) && Array.isArray(c.payments) && c.profile ? c : null; } catch (e) { return null; }
+  try { const c = JSON.parse(localStorage.getItem(COPY)); return c && c.of === id && Array.isArray(c.invoices) && Array.isArray(c.emails) && Array.isArray(c.payments) && Array.isArray(c.paidLog) && c.profile ? c : null; } catch (e) { return null; }
 }
 let isFresh = false, freshening = null;
 // Resolves once the data on screen is current. Tries again if the last try failed.
@@ -638,7 +746,7 @@ function forRole() {
 }
 function toLogin(text) {
   $('splash').hidden = true; $('app').classList.add('hidden'); if (dlg.open) dlg.close();
-  invoices = payments = emails = []; profile = {}; user = null; $('list').innerHTML = ''; // nothing of the last person stays on screen
+  invoices = payments = emails = paidLog = []; answers.clear(); opened.clear(); profile = {}; user = null; $('list').innerHTML = ''; // nothing of the last person stays on screen
   $('login').classList.remove('hidden'); say('loginMsg', text || '', 'err');
 }
 function open() {
@@ -654,7 +762,7 @@ async function start(u) {
   user = u; isFresh = false;
   const was = lastKnown(u.id);
   if (was) {
-    ({ admin, profile, invoices, payments, emails, post } = was); renderList(); open();
+    ({ admin, profile, invoices, payments, emails, paidLog, post } = was); renderList(); open();
     const untouched = JSON.stringify(blank());
     try { await fresh(); } catch (err) {
       if (err.out) { forget(); return toLogin(err.message); }

@@ -1,6 +1,6 @@
 // The invoice as a page: PDF or PNG.
-import { esc, br, money, fmtDate, isLogo } from './shared.js?v=18';
-import { toPaise } from '../supabase/functions/invoice-pay/fees.js?v=18';
+import { esc, br, money, fmtDate, isLogo } from './shared.js?v=19';
+import { toPaise } from '../supabase/functions/invoice-pay/fees.js?v=19';
 
 function html(v, { logo, payUrl, paid, bank }) {
   const d = v.data, m = (n) => money(toPaise(n), d.currency), block = (t, s) => s ? '<div class="d-block keep"><b>' + t + '</b><p>' + br(s) + '</p></div>' : '';
@@ -9,7 +9,7 @@ function html(v, { logo, payUrl, paid, bank }) {
   const rows = open && bank ? [['Account name', bank.bankHolder], ['Bank', bank.bankName], ['Account number', bank.bankAccount], ['IFSC (from India)', bank.bankIfsc], ['SWIFT/BIC (from abroad)', bank.bankSwift], ['Reference', v.invoice_number]].filter((r) => r[1]) : [];
   const contact = [d.billTo.details, d.billTo.phone, d.billTo.email].filter(Boolean).join('\n');
   return '<div class="d-top"><div>' + (isLogo(logo) ? '<img src="' + logo + '" alt="">' : '') + '<h1>' + esc(d.company.name) + '</h1><p>' + br(d.company.details) + '</p></div>' +
-    '<div class="d-meta"><h2>' + esc(d.title || 'INVOICE') + '</h2><p>' + esc(v.invoice_number) + '<br>' + esc(fmtDate(d.date)) + (d.dueDate ? '<br><b>Due ' + esc(fmtDate(d.dueDate)) + '</b>' : '') + '</p>' + (v.voided_at ? '<strong>CANCELLED</strong>' : paid ? '<strong class="ok">PAID</strong>' : '') + '</div></div>' +
+    '<div class="d-meta"><h2>' + esc(d.title || 'INVOICE') + '</h2><p>' + esc(v.invoice_number) + '<br>' + esc(fmtDate(d.date)) + (d.dueDate && !paid ? '<br><b>Due ' + esc(fmtDate(d.dueDate)) + '</b>' : '') + '</p>' + (v.voided_at ? '<strong>CANCELLED</strong>' : paid ? '<strong class="ok">PAID</strong><p>' + money(paid.amount, d.currency) + '<br>on ' + esc(fmtDate(paid.at)) + '</p>' : '') + '</div></div>' +
     '<div class="d-block"><b>Bill to</b><p><strong>' + esc(v.client_name) + '</strong>' + (contact ? '<br>' + br(contact) : '') + '</p></div>' +
     '<table class="d-items"><thead><tr><th>Description</th><th>Qty</th><th>Price</th><th>Amount</th></tr></thead><tbody>' +
     d.items.map((l) => '<tr class="keep"><td>' + br(l.description) + '</td><td>' + esc(l.qty) + '</td><td>' + m(l.unitPrice) + '</td><td>' + m(l.amount) + '</td></tr>').join('') + '</tbody></table>' +
@@ -17,7 +17,7 @@ function html(v, { logo, payUrl, paid, bank }) {
     (d.tax ? sum(esc(d.taxLabel || 'GST') + ' ' + esc(d.taxRate) + '%', m(d.tax)) : '') + sum('Total', m(d.total), 'grand') + '</table>' +
     (open && payUrl ? '<div class="d-block keep"><b>Pay by card or online</b><p><a data-pay>' + esc(payUrl) + '</a>' + (d.fee && d.fee.cover ? '' : '<br>A payment fee may be added. You see it before you pay.') + '</p></div>' : '') +
     (rows.length ? '<div class="d-block keep"><b>' + (payUrl ? 'Or pay' : 'Pay') + ' by bank transfer</b><table class="d-bank">' + rows.map((r) => '<tr><td>' + r[0] + '</td><td>' + esc(r[1]) + '</td></tr>').join('') + '</table><p class="d-after">Please add ' + esc(v.invoice_number) + ' as the reference so we know it\'s from you. Once you\'ve made the transfer, just reply to our email with a screenshot.</p></div>' : '') +
-    block('Payment details', d.payment) + block('Notes', d.notes) + block('Terms', d.terms) +
+    (open ? block('Payment details', d.payment) : '') + block('Notes', d.notes) + block('Terms', d.terms) +
     (v.voided_at ? '' : '<p class="d-end keep">Thank you for booking with us.</p>');
 }
 

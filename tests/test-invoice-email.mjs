@@ -1,7 +1,7 @@
 // Run: node tests/test-invoice-email.mjs   (the rules for emailing an invoice, with a pretend mail server)
 import assert from 'node:assert';
 import { readFileSync } from 'node:fs';
-import { fileType, findReplies, hasFile, idFor, replyText } from '../supabase/functions/invoice-email/replies.js';
+import { answerTo, fileType, findReplies, hasFile, idFor, replyText } from '../supabase/functions/invoice-email/replies.js';
 import { createHandler, notSent } from '../supabase/functions/invoice-email/handler.js';
 
 const ID = (n) => '11111111-1111-4111-8111-' + String(n).padStart(12, '0'), PDF = Buffer.from('%PDF-1.7 test').toString('base64');
@@ -11,7 +11,7 @@ function world() {
   const at = () => new Date(w.now).toISOString();
   const db = {
     invoice: async (i) => (i === w.inv.id ? w.inv : null), email: async (i) => w.rows.find((r) => r.id === i) || null,
-    lastEmail: async (i) => w.rows.filter((r) => r.invoice_id === i && ['sent', 'unknown'].includes(r.status)).pop() || null,
+    lastEmail: async (i, kind) => w.rows.filter((r) => r.invoice_id === i && r.kind === kind && ['sent', 'unknown'].includes(r.status)).pop() || null,
     countSince: async () => w.rows.filter((r) => r.status !== 'failed').length,
     add: async (r) => { if (w.rows.some((x) => x.id === r.id || (x.invoice_id === r.invoice_id && x.status === 'sending'))) return false; w.rows.push({ status: 'sending', created_at: at(), ...r }); return true; },
     update: async (i, p) => { if (w.updateFails) throw new Error('db'); return Object.assign(w.rows.find((r) => r.id === i), p); },
@@ -41,7 +41,7 @@ assert(r.code === 502 && r.failed && /password/.test(r.error) && w.rows[0].statu
 // the line dropped halfway: say so, and don't send again without asking
 w = world(); w.fail = Object.assign(new Error('x'), { code: 'ETIMEDOUT', command: 'DATA' }); r = await w.mail(); assert(r.unsure && w.rows[0].status === 'unknown'); w.fail = null;
 r = await w.mail({ sendId: ID(2) }); assert(r.already.unsure && !w.sent.length);
-w = world(); w.rows.push({ id: ID(9), invoice_id: 'i1', to_email: 'a@example.com', status: 'sending', created_at: new Date(w.now - 60000).toISOString() });
+w = world(); w.rows.push({ id: ID(9), invoice_id: 'i1', kind: 'invoice', to_email: 'a@example.com', status: 'sending', created_at: new Date(w.now - 60000).toISOString() });
 assert((await w.mail()).wait); w.now += 180000; assert((await w.mail()).already.unsure);
 // it went, whatever happens afterwards
 w = world(); w.copyFails = true; r = await w.mail(); assert(r.status === 'sent' && r.copied === false);
@@ -53,6 +53,23 @@ w = world(); w.inv.billing = false; assert.strictEqual((await w.mail()).code, 40
 w = world(); await w.mail({ subject: 'A\r\nBcc: b@example.com' }); assert.strictEqual(w.sent[0].subject, 'A Bcc: b@example.com');
 w = world(); for (let i = 0; i < 100; i++) w.rows.push({ id: ID(100 + i), invoice_id: 'other', status: 'sent' }); assert.strictEqual((await w.mail()).code, 429);
 for (const [e, v] of [[{ code: 'ECONNECTION', early: true }, true], [{ code: 'EENVELOPE', responseCode: 550 }, true], [{ responseCode: 554 }, true], [{ code: 'ETIMEDOUT', command: 'CONN', early: false }, false], [{}, false]]) assert.strictEqual(notSent(e), v);
+// the payment email: only for a paid invoice, with the PDF, and once
+const paid = (o) => w.mail({ kind: 'paid', sendId: ID(3), ...o });
+w = world(); await w.mail(); assert((await paid()).code === 400 && w.sent.length === 1); w.inv.bank_paid_at = '2026-12-28T04:30:00Z';
+assert((await paid({ pdf: '' })).code === 400); r = await paid(); assert(r.status === 'sent' && w.sent[1].file === 'INV-1-PAID.pdf' && !w.sent[1].references.length && w.rows[1].kind === 'paid');
+r = await paid({ sendId: ID(4) }); assert(r.already && w.sent.length === 2); assert.strictEqual((await paid({ sendId: ID(4), again: true })).status, 'sent');
+// an answer to the client: no PDF, in the same conversation, as often as needed, also for a cancelled or changed invoice
+const answer = (o) => w.mail({ kind: 'reply', sendId: ID(5), pdf: undefined, updatedAt: undefined, references: ['<a@b>', '<c@d>'], ...o });
+w = world(); w.inv.voided_at = 'x'; r = await answer(); assert(r.status === 'sent' && w.sent[0].base64 === '' && w.sent[0].file === null && w.sent[0].references[1] === '<c@d>'); assert((await answer()).status === 'sent' && w.sent.length === 1);
+assert((await answer({ sendId: ID(6) })).status === 'sent' && w.sent.length === 2); w.inv.voided_at = null; assert.strictEqual((await w.mail()).status, 'sent'); // answering doesn't count as emailing the invoice
+for (const o of [{ references: [] }, { references: undefined }, { references: 'x' }, { references: ['<a@b>\r\nBcc: x@y.z'] }, { references: [1] }, { kind: 'other' }, { to: 'Billing@example.com' }]) { w = world(); assert((await answer(o)).code === 400 && !w.sent.length, JSON.stringify(o)); }
+w = world(); w.user = null; assert.strictEqual((await answer()).code, 401);
+{
+  const own = idFor(ID(1), 'billing@example.com'), H = (s) => s.replace(/\n/g, '\r\n'), to = (h) => answerTo(H(h), 'guest@example.com', own, 'billing@example.com');
+  assert.deepStrictEqual(to('Subject: Re: Invoice\nMessage-ID: <m1@x>\nIn-Reply-To: ' + own + '\nReferences: ' + own + '\n'), { to: 'guest@example.com', subject: 'Re: Invoice', references: [own, '<m1@x>'] });
+  assert.deepStrictEqual(to('Reply-To: Work <work@example.com>\nSubject: Paid\n'), { to: 'work@example.com', subject: 'Re: Paid', references: [own] });
+  assert.strictEqual(to('Reply-To: billing@example.com\n').to, 'guest@example.com'); const long = to('References: ' + Array.from({ length: 60 }, (x, i) => '<r' + i + '@x>').join(' ') + '\nMessage-ID: <last@x>\n').references; assert(long.length === 20 && long[0] === own && long.at(-1) === '<last@x>');
+}
 // replies: which mails count, and for which invoice
 const ME = 'billing@example.com', E = (n, o = {}) => ({ id: ID(n), invoice_id: 'i' + n, number: 'INV-20261228-00' + n, to_email: 'Guest@example.com', created_at: '2026-12-28T05:00:00Z', ...o });
 const M = (head, o = {}) => ({ at: '2026-12-28T06:00:00.000Z', head: head.replace(/\n/g, '\r\n'), ...o }), both = [E(1), E(2)];
