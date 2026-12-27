@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <!-- ?v= is the app's version. GitHub lets browsers reuse a file for 10 minutes; a new number makes them fetch it.
-     To release: change every v=14 in this folder, version.json and the cache name in sw.js (node tests/test-invoice-email.mjs checks). -->
+     To release: change every v=15 in this folder, version.json and the cache name in sw.js (node tests/test-invoice-email.mjs checks). -->
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="robots" content="noindex">
@@ -11,11 +11,11 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon-192.png">
 <link rel="apple-touch-icon" href="icon-180.png">
-<link rel="stylesheet" href="styles.css?v=14">
+<link rel="stylesheet" href="styles.css?v=15">
 <link rel="preconnect" href="https://lhbxixvazowgiquiexzt.supabase.co" crossorigin>
-<link rel="modulepreload" href="shared.js?v=14">
-<link rel="modulepreload" href="document.js?v=14">
-<link rel="modulepreload" href="../supabase/functions/invoice-pay/fees.js?v=14">
+<link rel="modulepreload" href="shared.js?v=15">
+<link rel="modulepreload" href="document.js?v=15">
+<link rel="modulepreload" href="../supabase/functions/invoice-pay/fees.js?v=15">
 </head>
 <body>
 <p id="splash" class="center muted" role="status">Opening…</p>
@@ -146,7 +146,7 @@
 <div id="update" role="status" hidden>A new version is ready. <button class="btn" id="updateBtn">Update now</button></div>
 <div id="toast" role="status"></div>
 <script src="../vendor/supabase.min.js" defer></script>
-<script src="../config.js?v=14" defer></script>
-<script type="module" src="app.js?v=14"></script>
+<script src="../config.js?v=15" defer></script>
+<script type="module" src="app.js?v=15"></script>
 </body>
 </html>
