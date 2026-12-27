@@ -11,11 +11,11 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon-192.png">
 <link rel="apple-touch-icon" href="icon-180.png">
-<link rel="stylesheet" href="styles.css?v=19">
+<link rel="stylesheet" href="styles.css?v=20">
 <link rel="preconnect" href="https://lhbxixvazowgiquiexzt.supabase.co" crossorigin>
-<link rel="modulepreload" href="shared.js?v=19">
-<link rel="modulepreload" href="document.js?v=19">
-<link rel="modulepreload" href="../supabase/functions/invoice-pay/fees.js?v=19">
+<link rel="modulepreload" href="shared.js?v=20">
+<link rel="modulepreload" href="document.js?v=20">
+<link rel="modulepreload" href="../supabase/functions/invoice-pay/fees.js?v=20">
 </head>
 <body>
 <p id="splash" class="center muted" role="status">Opening…</p>
@@ -42,6 +42,7 @@
   </header>
 
   <main>
+    <details id="attention" class="attention" hidden><summary id="attentionCount"></summary><ul id="attentionList" class="list"></ul></details>
     <section id="view-edit" class="view">
       <div class="head"><h1 id="editTitle">New invoice</h1><button class="btn" id="clearBtn">Start again</button></div>
       <div class="cols">
@@ -147,7 +148,7 @@
 <div id="update" role="status" hidden>A new version is ready. <button class="btn" id="updateBtn">Update now</button></div>
 <div id="toast" role="status"></div>
 <script src="../vendor/supabase.min.js" defer></script>
-<script src="../config.js?v=19" defer></script>
-<script type="module" src="app.js?v=19"></script>
+<script src="../config.js?v=20" defer></script>
+<script type="module" src="app.js?v=20"></script>
 </body>
 </html>
