@@ -1,6 +1,6 @@
 // The invoice as a page: PDF or PNG.
-import { esc, br, money, fmtDate, isLogo } from './shared.js';
-import { toPaise } from '../supabase/functions/invoice-pay/fees.js';
+import { esc, br, money, fmtDate, isLogo } from './shared.js?v=14';
+import { toPaise } from '../supabase/functions/invoice-pay/fees.js?v=14';
 
 function html(v, { logo, payUrl, paid, bank }) {
   const d = v.data, m = (n) => money(toPaise(n), d.currency), block = (t, s) => s ? '<div class="d-block keep"><b>' + t + '</b><p>' + br(s) + '</p></div>' : '';
@@ -20,8 +20,18 @@ function html(v, { logo, payUrl, paid, bank }) {
     block('Payment details', d.payment) + block('Notes', d.notes) + block('Terms', d.terms);
 }
 
+// The two PDF libraries are big, so they load after the first screen is up (app.js), or when first needed.
+const LIBS = { html2canvas: '../vendor/html2canvas.min.js', jspdf: '../vendor/jspdf.umd.min.js' }, loading = {};
+const load = (name) => window[name] ? null : loading[name] || (loading[name] = new Promise((done, no) => {
+  const s = document.createElement('script'); s.src = LIBS[name]; s.onload = done;
+  s.onerror = () => { s.remove(); delete loading[name]; no(new Error('No connection. Check the internet and try again.')); };
+  document.head.append(s);
+}));
+export const loadPdf = () => Promise.all(Object.keys(LIBS).map(load));
+
 // Returns the finished file.
 export async function makeInvoice(v, kind, opts) {
+  await loadPdf();
   const el = document.createElement('div');
   el.className = 'doc'; el.innerHTML = html(v, opts);
   document.body.appendChild(el);
