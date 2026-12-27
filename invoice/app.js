@@ -264,12 +264,10 @@ const linkPart = (v) => 'You can pay securely by card here:\n' + payUrl(v);
 // Until the payment link is switched on in Settings, bank transfer is the only way to pay.
 const noWayToPay = (v, link) => statusOf(v) === 'Unpaid' && !link && !bankReady(profile) && !v.data.payment;
 const noWayText = () => 'This invoice doesn\'t tell the client how to pay. ' + (admin ? 'Add your bank transfer details in Settings first.' : 'Ask the admin to add the bank transfer details in Settings.');
-// A phone's share sheet can send this by email or WhatsApp, and doesn't say which, so there it says "message".
-const sentAs = () => matchMedia('(pointer: coarse)').matches ? 'message' : 'email';
 const bodyFor = (v, link) => ['Dear guest,',
   'Please find your invoice ' + v.invoice_number + ' attached. The total is ' + money(toPaise(v.total), v.data.currency) + (v.data.dueDate ? ', due by ' + fmtDate(v.data.dueDate) : '') + '.',
   link ? linkPart(v) : '',
-  bankReady(profile) ? (link ? 'Or pay' : 'Please pay') + ' by SWIFT bank transfer. The bank details are on the invoice. Use ' + v.invoice_number + ' as the payment reference.\n\nAfter you pay, please send a screenshot of your SWIFT confirmation as a reply to this ' + sentAs() + '.' : '',
+  bankReady(profile) ? (link ? 'Or pay' : 'Please pay') + ' by SWIFT bank transfer. The bank details are on the invoice. Use ' + v.invoice_number + ' as the payment reference.\n\nAfter you pay, please send a screenshot of your SWIFT confirmation as a reply to this email.' : '',
   'Thank you,\n' + v.data.company.name].filter(Boolean).join('\n\n');
 function openMail(v) {
   const link = wantsLink();
