@@ -2,9 +2,9 @@
 // Data lives in Supabase (tables invoices, invoice_settings, invoice_payments).
 // Two kinds of login: the admin does everything; staff make and email invoices. Hiding buttons here is only
 // for tidiness: the database refuses the rest (supabase/invoice-payments.sql).
-import { toPaise, costRate, priceWithFee, received } from '../supabase/functions/invoice-pay/fees.js?v=15';
-import { callServer, esc, money, fmtDate, isLogo, EMAIL_URL, clean, cleanAll } from './shared.js?v=15';
-import { makeInvoice, loadPdf, deliver, download, canShare } from './document.js?v=15';
+import { toPaise, costRate, priceWithFee, received } from '../supabase/functions/invoice-pay/fees.js?v=16';
+import { callServer, esc, money, fmtDate, isLogo, EMAIL_URL, clean, cleanAll } from './shared.js?v=16';
+import { makeInvoice, loadPdf, deliver, download, canShare } from './document.js?v=16';
 
 const $ = (id) => document.getElementById(id);
 const cfg = window.QC_CONFIG;
@@ -286,15 +286,19 @@ const mailMark = (v) => { const m = lastEmail(v.id);
     : '<small class="mark unsure">Email may not have gone, check the Sent folder</small>'; };
 const againText = (m) => (m.unsure ? 'An email to ' + m.to + ' may already have gone on ' : 'This invoice was already emailed to ' + m.to + ' on ') + when(m.at) + '. Send it again?';
 const sendLabel = (v) => lastEmail(v.id) ? 'Send again' : 'Send invoice';
-const linkPart = (v) => 'You can pay securely by card here:\n' + payUrl(v);
+const linkPart = (v) => 'You can also pay by card here:\n' + payUrl(v);
 // Until the payment link is switched on in Settings, bank transfer is the only way to pay.
 const noWayToPay = (v, link) => statusOf(v) === 'Unpaid' && !link && !bankReady(profile) && !v.data.payment;
 const noWayText = () => 'This invoice doesn\'t tell the client how to pay. ' + (admin ? 'Add your bank transfer details in Settings first.' : 'Ask the admin to add the bank transfer details in Settings.');
-const bodyFor = (v, link) => ['Dear guest,',
-  'Please find your invoice ' + v.invoice_number + ' attached. The total is ' + money(toPaise(v.total), v.data.currency) + (v.data.dueDate ? ', due by ' + fmtDate(v.data.dueDate) : '') + '.',
-  link ? linkPart(v) : '',
-  bankReady(profile) ? (link ? 'Or pay' : 'Please pay') + ' by bank transfer. All the bank details are on the invoice, for transfers from India or from abroad. Use ' + v.invoice_number + ' as the payment reference.\n\nAfter you pay, please send a screenshot of your transfer confirmation as a reply to this email.' : '',
-  'Thank you,\n' + v.data.company.name].filter(Boolean).join('\n\n');
+const longDate = (d) => new Date(d + 'T00:00:00Z').toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' });
+const bodyFor = (v, link) => { const bank = bankReady(profile), due = v.data.dueDate ? ', due by ' + longDate(v.data.dueDate) : '', name = v.data.company.name;
+  return ['Dear guest,',
+    'Thank you for choosing ' + name + '! Your invoice is attached below.',
+    'The total is ' + money(toPaise(v.total), v.data.currency) + due + '.' + (bank ? ' You can pay by bank transfer, and you\'ll find our bank details on the invoice. Please add ' + v.invoice_number + ' as the reference so we know it\'s from you.' : ''),
+    link ? linkPart(v) : '',
+    bank ? 'Once it\'s done, just reply with a screenshot of the transfer and we\'ll take care of the rest.' : '',
+    'If you have any questions, we\'re always happy to help.',
+    'Warm regards,\n' + name].filter(Boolean).join('\n\n'); };
 async function openMail(v) {
   // Sending may only have been unreachable when the app started, so ask again before falling back.
   if (!canPost()) { say('dMsg', 'One moment…'); await askPost(); if (!dlg.open || dlg.dataset.id !== v.id) return; }

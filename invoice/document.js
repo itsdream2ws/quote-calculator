@@ -1,6 +1,6 @@
 // The invoice as a page: PDF or PNG.
-import { esc, br, money, fmtDate, isLogo } from './shared.js?v=15';
-import { toPaise } from '../supabase/functions/invoice-pay/fees.js?v=15';
+import { esc, br, money, fmtDate, isLogo } from './shared.js?v=16';
+import { toPaise } from '../supabase/functions/invoice-pay/fees.js?v=16';
 
 function html(v, { logo, payUrl, paid, bank }) {
   const d = v.data, m = (n) => money(toPaise(n), d.currency), block = (t, s) => s ? '<div class="d-block keep"><b>' + t + '</b><p>' + br(s) + '</p></div>' : '';
@@ -16,57 +16,141 @@ function html(v, { logo, payUrl, paid, bank }) {
     '<table class="d-sums keep">' + (d.discount || d.tax ? sum('Subtotal', m(d.subtotal)) : '') + (d.discount ? sum('Discount', '−' + m(d.discount)) : '') +
     (d.tax ? sum(esc(d.taxLabel || 'GST') + ' ' + esc(d.taxRate) + '%', m(d.tax)) : '') + sum('Total', m(d.total), 'grand') + '</table>' +
     (open && payUrl ? '<div class="d-block keep"><b>Pay by card or online</b><p><a data-pay>' + esc(payUrl) + '</a>' + (d.fee && d.fee.cover ? '' : '<br>A payment fee may be added. You see it before you pay.') + '</p></div>' : '') +
-    (rows.length ? '<div class="d-block keep"><b>' + (payUrl ? 'Or pay' : 'Pay') + ' by bank transfer</b><p>Please send the total to the account below.</p><table class="d-bank">' + rows.map((r) => '<tr><td>' + r[0] + '</td><td data-copy>' + esc(r[1]) + '</td></tr>').join('') + '</table><p>Use ' + esc(v.invoice_number) + ' as the payment reference. After you pay, please send a screenshot of your transfer confirmation as a reply to our email.</p></div>' : '') +
+    (rows.length ? '<div class="d-block keep"><b>' + (payUrl ? 'Or pay' : 'Pay') + ' by bank transfer</b><table class="d-bank">' + rows.map((r) => '<tr><td>' + r[0] + '</td><td>' + esc(r[1]) + '</td></tr>').join('') + '</table><p class="d-after">Please add ' + esc(v.invoice_number) + ' as the reference so we know it\'s from you. Once you\'ve made the transfer, just reply to our email with a screenshot. Thank you!</p></div>' : '') +
     block('Payment details', d.payment) + block('Notes', d.notes) + block('Terms', d.terms);
 }
 
-// The two PDF libraries are big, so they load after the first screen is up (app.js), or when first needed.
-const LIBS = { html2canvas: '../vendor/html2canvas.min.js', jspdf: '../vendor/jspdf.umd.min.js' }, loading = {};
-const load = (name) => window[name] ? null : loading[name] || (loading[name] = new Promise((done, no) => {
-  const s = document.createElement('script'); s.src = LIBS[name]; s.onload = done;
-  s.onerror = () => { s.remove(); delete loading[name]; no(new Error('No connection. Check the internet and try again.')); };
-  document.head.append(s);
-}));
-export const loadPdf = () => Promise.all(Object.keys(LIBS).map(load));
+// The PDF library and the invoice's font are big, so they load after the first screen is up (app.js), or when first needed.
+const V = new URL(import.meta.url).search;
+let ready = null;
+export const loadPdf = () => ready || (ready = (async () => {
+  const script = new Promise((done, no) => { const s = document.createElement('script'); s.src = '../vendor/jspdf.umd.min.js'; s.onload = done; s.onerror = no; document.head.append(s); });
+  const fonts = await Promise.all(['regular', 'bold'].map(async (name) => {
+    const r = await fetch('../vendor/invoice-' + name + '.ttf' + V); if (!r.ok) throw new Error('font');
+    const bytes = await r.arrayBuffer(), face = new FontFace('Invoice', bytes, { weight: name === 'bold' ? '700' : '400' });
+    document.fonts.add(await face.load());
+    let text = ''; const b = new Uint8Array(bytes); for (let i = 0; i < b.length; i += 8192) text += String.fromCharCode(...b.subarray(i, i + 8192));
+    return { name, text };
+  }));
+  await script; return fonts;
+})().catch(() => { ready = null; throw new Error('No connection. Check the internet and try again.'); }));
 
-// Returns the finished file.
+const FAMILY = 'Invoice, system-ui, sans-serif'; // the others only for letters the invoice font doesn't have
+const MARGIN = 40;                               // empty space at the top and bottom of each page
+
+// Reads the laid-out page as a list of things to draw: boxes, pictures and lines of text, in page pixels.
+function read(el) {
+  const base = el.getBoundingClientRect(), out = [], pen = document.createElement('canvas').getContext('2d');
+  const place = (r) => ({ x: r.left - base.left, y: r.top - base.top, w: r.width, h: r.height });
+  for (const e of el.querySelectorAll('*')) {
+    const s = getComputedStyle(e), r = place(e.getBoundingClientRect()), line = parseFloat(s.borderBottomWidth);
+    if (s.backgroundColor !== 'rgba(0, 0, 0, 0)' && s.backgroundColor !== 'transparent') out.push({ kind: 'box', ...r, color: s.backgroundColor });
+    if (line && s.borderBottomStyle !== 'none') out.push({ kind: 'box', x: r.x, y: r.y + r.h - line, w: r.w, h: line, color: s.borderBottomColor });
+    if (e.tagName === 'IMG' && e.naturalWidth && r.w) out.push({ kind: 'image', ...r, img: e });
+  }
+  // Cells side by side in one colour become one box, or a hairline can show between them.
+  for (let i = 0; i < out.length; i++) for (let j = i + 1; j < out.length; j++) {
+    const p = out[i], q = out[j];
+    if (p.kind === 'box' && q.kind === 'box' && p.color === q.color && Math.abs(p.y - q.y) < 0.1 && Math.abs(p.h - q.h) < 0.1 && Math.abs(p.x + p.w - q.x) < 0.1) { p.w = q.x + q.w - p.x; out.splice(j--, 1); }
+  }
+  const texts = document.createTreeWalker(el, NodeFilter.SHOW_TEXT), range = document.createRange();
+  while (texts.nextNode()) {
+    const node = texts.currentNode, s = getComputedStyle(node.parentElement), size = parseFloat(s.fontSize), bold = Number(s.fontWeight) >= 600;
+    pen.font = (bold ? '700 ' : '400 ') + size + 'px ' + FAMILY;
+    const lines = []; let at = 0;
+    for (const ch of node.data) { // where the browser put each letter tells where its lines break
+      range.setStart(node, at); range.setEnd(node, at += ch.length);
+      const r = range.getBoundingClientRect(), last = lines[lines.length - 1];
+      if (!r.width && !last) continue;
+      const p = place(r);
+      if (last && (!r.width || Math.abs(p.y - last.y) < size / 2)) { last.text += ch; if (r.width) { const right = Math.max(last.x + last.w, p.x + p.w); last.x = Math.min(last.x, p.x); last.w = right - last.x; } }
+      else lines.push({ kind: 'text', ...p, text: ch, size, bold, color: s.color });
+    }
+    const m = pen.measureText('x'), up = m.fontBoundingBoxAscent / (m.fontBoundingBoxAscent + m.fontBoundingBoxDescent);
+    for (const l of lines) { l.text = l.text.replace(/\s+/g, ' ').trimEnd(); if (l.text) out.push({ ...l, base: l.y + l.h * up }); }
+  }
+  return out;
+}
+
+// A row or a block that is longer than a page is split between two of its lines.
+function splitLong(items, pageH) {
+  const moves = []; let shift = 0;
+  for (const l of items.filter((i) => i.kind === 'text').sort((a, b) => a.y - b.y)) {
+    const y = l.y + shift, end = (Math.floor(y / pageH) + 1) * pageH;
+    if (y + l.h > end - MARGIN + 1) { shift += end + MARGIN - y; moves.push({ from: l.y - 1, shift }); }
+  }
+  if (moves.length) for (const i of items) { const m = moves.filter((k) => k.from <= i.y).pop(); if (m) { i.y += m.shift; if (i.base) i.base += m.shift; } }
+}
+
+function drawPicture(items, W, H) {
+  const c = document.createElement('canvas'), scale = Math.min(3, Math.sqrt(16e6 / (W * H))); // iPhones can't make bigger pictures
+  c.width = Math.round(W * scale); c.height = Math.round(H * scale);
+  const p = c.getContext('2d'); p.scale(scale, scale); p.fillStyle = '#fff'; p.fillRect(0, 0, W, H); p.imageSmoothingQuality = 'high';
+  for (const i of items) {
+    p.fillStyle = i.color || '#000';
+    if (i.kind === 'box') p.fillRect(i.x, i.y, i.w, i.h);
+    else if (i.kind === 'image') p.drawImage(i.img, i.x, i.y, i.w, i.h);
+    else writeLine(p, i, i.x, i.base);
+  }
+  return new Promise((r) => c.toBlob(r, 'image/png'));
+}
+function writeLine(p, i, x, y) {
+  p.font = (i.bold ? '700 ' : '400 ') + i.size + 'px ' + FAMILY; if ('fontKerning' in p) p.fontKerning = 'none';
+  p.fillStyle = i.color; p.fillText(i.text, x, y);
+}
+
+function drawPdf(items, fonts, W, pageH, { title, payUrl }) {
+  const pdf = new window.jspdf.jsPDF({ unit: 'px', hotfixes: ['px_scaling'], format: [W, pageH], compress: true, putOnlyUsedFonts: true });
+  for (const f of fonts) { pdf.addFileToVFS(f.name + '.ttf', f.text); pdf.addFont(f.name + '.ttf', 'Invoice', f.name === 'bold' ? 'bold' : 'normal'); }
+  pdf.setProperties({ title });
+  const pages = Math.floor((Math.max(...items.map((i) => i.y + i.h)) - 1) / pageH) + 1;
+  for (let n = 1; n < pages; n++) pdf.addPage([W, pageH]);
+  const rgb = (c) => c.match(/[\d.]+/g).slice(0, 3).map(Number);
+  for (const i of items) {
+    const n = Math.max(0, Math.floor((i.y + 0.5) / pageH)), y = i.y - n * pageH;
+    pdf.setPage(n + 1);
+    if (i.kind === 'box') { pdf.setFillColor(...rgb(i.color)); pdf.rect(i.x, y, i.w, i.h, 'F'); continue; }
+    if (i.kind === 'image') { pdf.addImage(picture(i.img.naturalWidth, i.img.naturalHeight, (p, w, h) => { p.fillStyle = '#fff'; p.fillRect(0, 0, w, h); p.drawImage(i.img, 0, 0, w, h); }, 1200), 'PNG', i.x, y, i.w, i.h, undefined, 'FAST'); continue; }
+    pdf.setFont('Invoice', i.bold ? 'bold' : 'normal');
+    const known = pdf.internal.getFont().metadata;
+    if ([...i.text].every((ch) => known.characterToGlyph(ch.codePointAt(0)) > 0)) {
+      pdf.setFontSize(i.size * 0.75); pdf.setTextColor(...rgb(i.color)); pdf.text(i.text, i.x, i.base - n * pageH);
+    } else { // a language the font doesn't have, such as Hindi or Malayalam: the device draws this one line as a sharp picture
+      const pad = 4, w = i.w + 2 * pad, h = i.h + 2 * pad;
+      pdf.addImage(picture(w * 5, h * 5, (p) => { p.scale(5, 5); writeLine(p, i, pad, i.base - i.y + pad); }), 'PNG', i.x - pad, y - pad, w, h, undefined, 'FAST');
+    }
+    if (i.pay) pdf.link(i.x, y, i.w, i.h, { url: payUrl });
+  }
+  return pdf.output('blob');
+}
+function picture(w, h, draw, most = Infinity) {
+  const c = document.createElement('canvas'), k = Math.min(1, most / w); c.width = Math.ceil(w * k); c.height = Math.ceil(h * k);
+  draw(c.getContext('2d'), c.width, c.height); return c.toDataURL('image/png');
+}
+
+// Returns the finished file. The browser lays the page out; then the same drawing becomes a PDF with real text, or a picture.
 export async function makeInvoice(v, kind, opts) {
-  await loadPdf();
+  const fonts = await loadPdf();
   const el = document.createElement('div');
   el.className = 'doc'; el.innerHTML = html(v, opts);
   document.body.appendChild(el);
   try {
     await Promise.all([...el.querySelectorAll('img')].map((i) => i.decode().catch(() => {})));
-    const W = el.offsetWidth, pageH = W * 297 / 210, margin = 40, top = () => el.getBoundingClientRect().top;
+    const W = el.offsetWidth, pageH = W * 297 / 210, top = () => el.getBoundingClientRect().top;
     if (kind === 'pdf') { // push a row that would be cut in half onto the next page
       for (const k of el.querySelectorAll('.keep')) {
         const r = k.getBoundingClientRect(), y = r.top - top(), page = Math.floor(y / pageH);
-        if (y + r.height > (page + 1) * pageH - margin && r.height < pageH - 2 * margin) {
-          const gap = (page + 1) * pageH + margin - y;
+        if (y + r.height > (page + 1) * pageH - MARGIN && r.height < pageH - 2 * MARGIN) {
+          const gap = (page + 1) * pageH + MARGIN - y;
           if (k.tagName === 'TR') { const s = document.createElement('tr'); s.innerHTML = '<td colspan="4" style="border:0;padding:0;height:' + gap + 'px"></td>'; k.before(s); } else k.style.marginTop = gap + (parseFloat(getComputedStyle(k).marginTop) || 0) + 'px';
         }
       }
     }
-    const link = el.querySelector('[data-pay]'), lr = link && link.getBoundingClientRect(), ly = link && lr.top - top(), lx = link && lr.left - el.getBoundingClientRect().left;
-    const copy = [...el.querySelectorAll('[data-copy]')].map((c) => { const r = c.getBoundingClientRect(), b = el.getBoundingClientRect(); return { text: c.textContent, x: r.left - b.left, y: r.top - b.top, h: r.height }; });
-    const canvas = await window.html2canvas(el, { scale: 2, backgroundColor: '#ffffff', logging: false });
-    const name = (v.invoice_number + '_' + v.client_name).replace(/[^\p{L}\p{N}_-]+/gu, '_').slice(0, 60);
-    let blob;
-    if (kind === 'png') blob = await new Promise((r) => canvas.toBlob(r, 'image/png'));
-    else {
-      const pdf = new window.jspdf.jsPDF({ unit: 'mm', format: 'a4' }), mm = 210 / W, slice = Math.floor(canvas.width * 297 / 210);
-      const pages = Math.max(1, Math.ceil((canvas.height - 2) / slice));
-      for (let i = 0; i < pages; i++) {
-        const c = document.createElement('canvas'), h = Math.min(slice, canvas.height - i * slice); c.width = canvas.width; c.height = h;
-        c.getContext('2d').drawImage(canvas, 0, -i * slice);
-        if (i) pdf.addPage();
-        pdf.addImage(c.toDataURL('image/jpeg', 0.92), 'JPEG', 0, 0, 210, h * 210 / canvas.width);
-      }
-      if (link) { const p = Math.floor(ly / pageH); pdf.setPage(p + 1); pdf.link(lx * mm, (ly - p * pageH) * mm, lr.width * mm, lr.height * mm, { url: opts.payUrl }); }
-      // The page is a picture, so lay invisible text over the bank details: the client can then copy the numbers.
-      for (const c of copy) { const p = Math.floor(c.y / pageH); pdf.setPage(p + 1); pdf.setFontSize(10); pdf.text(c.text, c.x * mm, (c.y + c.h * 0.7 - p * pageH) * mm, { renderingMode: 'invisible' }); }
-      blob = pdf.output('blob');
-    }
+    const items = read(el), link = el.querySelector('[data-pay]');
+    if (link) { const top = link.getBoundingClientRect().top - el.getBoundingClientRect().top, h = link.getBoundingClientRect().height; for (const i of items) i.pay = i.kind === 'text' && i.y >= top - 2 && i.y < top + h && opts.payUrl.includes(i.text); }
+    if (kind === 'pdf') splitLong(items, pageH);
+    const name = (v.invoice_number + '_' + v.client_name).replace(/[^\p{L}\p{M}\p{N}_-]+/gu, '_').slice(0, 60);
+    const blob = kind === 'png' ? await drawPicture(items, W, el.offsetHeight) : drawPdf(items, fonts, W, pageH, { title: 'Invoice ' + v.invoice_number, payUrl: opts.payUrl });
     return new File([blob], name + '.' + kind, { type: blob.type });
   } finally { el.remove(); }
 }
