@@ -35,8 +35,8 @@ async function fetchAll(table, order) { // Supabase sends at most 1,000 rows at 
 }
 
 // ---------- sums (paise) ----------
-// You type the prices you want to keep. If the invoice covers Razorpay's fee, the client sees slightly
-// higher prices, and nothing on the invoice or payment page mentions a fee.
+// Normally the client sees the prices you type, and Razorpay adds its fee at checkout (Customer Fee Bearer).
+// An invoice can cover the fee instead: the client then sees slightly higher prices and no fee.
 // A saved invoice keeps the rate it was made with, so editing it later doesn't move its prices.
 const FEE = { fee_percent: 3, gst_percent: 18 }; // until someone changes it in Settings
 const feeOf = (d) => d.fee || { fee_percent: profile.feePercent == null ? FEE.fee_percent : profile.feePercent, gst_percent: profile.feeGst == null ? FEE.gst_percent : profile.feeGst };
@@ -56,7 +56,7 @@ function sums(d) {
 // ---------- invoice form ----------
 const FIELDS = { fClient: 'client', fPhone: 'phone', fEmail: 'email', fDetails: 'details', fDate: 'date', fDue: 'due', fDiscount: 'discount', fTax: 'taxRate', fNotes: 'notes' };
 const blankItem = () => ({ description: '', qty: '1', rate: '' });
-const blank = () => ({ id: null, client: '', phone: '', email: '', details: '', date: today(), due: '', discount: '', taxRate: String((profile.gstin && profile.taxRate) || 0), notes: '', cover: true, fee: null, items: [blankItem()] });
+const blank = () => ({ id: null, client: '', phone: '', email: '', details: '', date: today(), due: '', discount: '', taxRate: String((profile.gstin && profile.taxRate) || 0), notes: '', cover: false, fee: null, items: [blankItem()] });
 const hasContent = (d) => !!(d.client || d.notes || d.items.some((l) => l.description || l.rate));
 const keepDraft = () => { try { localStorage.setItem(DRAFT, JSON.stringify(draft)); } catch (e) { /* private window */ } };
 
@@ -82,8 +82,9 @@ function renderSums() {
   const s = sums(draft), r = (k, v, c) => '<div' + (c ? ' class="' + c + '"' : '') + '><dt>' + k + '</dt><dd>' + v + '</dd></div>';
   $('sums').innerHTML = (s.discount || s.tax ? r('Subtotal', money(s.subtotal)) : '') + (s.discount ? r('Discount', '−' + money(s.discount)) : '') +
     (s.tax ? r('GST ' + esc(draft.taxRate) + '%', money(s.tax)) : '') + r('Client pays', money(s.total), 'grand') +
-    (s.total > 0 ? r('Your prices', money(s.want)) + r('You receive', money(s.get), s.get < s.want ? 'short' : 'enough') : '');
-  $('coverText').textContent = 'Razorpay fee: ' + feeText(feeOf(draft)) + '. ' + (draft.cover ? 'The prices above include it. The client sees one price and no fee.' : 'It comes out of your prices.');
+    (s.total > 0 && draft.cover ? r('Your prices', money(s.want)) + r('You receive', money(s.get), 'enough') : '');
+  $('coverText').textContent = draft.cover ? 'Razorpay fee: ' + feeText(feeOf(draft)) + '. The prices above include it. Don\'t use this once Razorpay adds the fee at checkout, or the client pays it twice.'
+    : 'Your prices are used as they are. Razorpay adds its fee at checkout once Customer Fee Bearer is on. Until then it would take about ' + money(s.total - s.get) + ' out of an online payment.';
 }
 for (const [id, f] of Object.entries(FIELDS)) $(id).addEventListener('input', () => { draft[f] = $(id).value; $(id).classList.remove('bad'); keepDraft(); renderSums(); });
 $('items').addEventListener('input', (e) => {
@@ -217,10 +218,10 @@ $('refreshBtn').addEventListener('click', () => { say('hMsg', 'Checking…'); ch
 const dlg = $('detail');
 const NAMES = { upi: 'UPI', netbanking: 'net banking', wallet: 'wallet' };
 function paidLine(p, v) {
-  const want = v.data.fee ? toPaise(v.data.fee.want) : null, got = p.total_paise - p.razorpay_fee_paise;
+  const want = v.data.fee ? toPaise(v.data.fee.want) : null, sent = p.paid_paise || p.total_paise, got = sent - p.razorpay_fee_paise;
   const how = p.paid_method === 'card' ? [p.international ? 'international' : '', p.card_network || '', p.card_type || '', 'card'].filter(Boolean).join(' ') : NAMES[p.paid_method] || p.paid_method || 'Razorpay';
   return '<div class="note good"><b>Paid ' + money(p.total_paise) + '</b> by ' + esc(how) + ' on ' + esc(fmtDate(p.paid_at)) + (p.test_mode ? ' (test payment)' : '') +
-    (p.razorpay_fee_paise != null ? '<br>Razorpay kept ' + money(p.razorpay_fee_paise) + ', so you get ' + money(got) + '.' + (want ? ' Your prices came to ' + money(want) + '.' : '') : '') +
+    (p.razorpay_fee_paise != null ? '<br>Razorpay kept ' + money(p.razorpay_fee_paise) + ', so you get ' + money(got) + '.' + (sent > p.total_paise ? ' The client paid ' + money(sent) + ' with the fee.' : '') + (want && v.data.fee.cover ? ' Your prices came to ' + money(want) + '.' : '') : '') +
     (p.total_paise !== toPaise(v.total) ? '<br><b>The invoice is now ' + money(toPaise(v.total)) + '.</b> The client paid an earlier amount.' : '') +
     (p.payment_id ? '<br><small>' + esc(p.payment_id) + '</small>' : '') + '</div>';
 }
@@ -233,7 +234,7 @@ function openDetail(id) {
     '<p><b>' + esc(v.client_name) + '</b><br><span class="muted">' + esc(fmtDate(v.invoice_date)) + '</span></p>' +
     '<ul class="lines">' + (d.items || []).map((l) => '<li><span>' + esc(l.description) + (Number(l.qty) !== 1 ? ' × ' + esc(l.qty) : '') + '</span><span>' + money(toPaise(l.amount), d.currency) + '</span></li>').join('') + '</ul>' +
     '<div class="big"><span>Total</span><b>' + money(toPaise(v.total), d.currency) + '</b></div>' +
-    (!paid.length && inr && d.fee ? '<p class="muted small">Only you see this: your prices come to ' + money(toPaise(d.fee.want)) + ', and you receive about ' + money(received(toPaise(v.total), costRate(d.fee))) + ' if the client pays online (Razorpay fee ' + esc(feeText(d.fee)) + ').</p>' : '') +
+    (!paid.length && inr && d.fee && d.fee.cover ? '<p class="muted small">Only you see this: your prices come to ' + money(toPaise(d.fee.want)) + ', and you receive about ' + money(received(toPaise(v.total), costRate(d.fee))) + ' if the client pays online (Razorpay fee ' + esc(feeText(d.fee)) + ').</p>' : '') +
     paid.map((p) => paidLine(p, v)).join('') +
     (paid.length > 1 ? '<p class="note warn">This invoice was paid more than once. Refund the extra payment in Razorpay.</p>' : '') +
     (canPay ? (server && !server.ready ? '<p class="note warn">Razorpay is not connected yet, so clients can\'t pay with the link. Everything else works.</p>' : '') +

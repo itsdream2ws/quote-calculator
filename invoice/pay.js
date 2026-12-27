@@ -40,7 +40,7 @@ function render(error, waiting) {
   } else {
     h += '<form class="card" id="form"><button class="btn primary wide">Pay ' + money(v.total) + '</button>' +
       '<p class="msg err" role="alert">' + esc(error || '') + '</p>' +
-      '<p class="muted small">Choose UPI, card, net banking or wallet in Razorpay\'s secure window.</p></form>';
+      '<p class="muted small">Choose UPI, card, net banking or wallet in Razorpay\'s secure window.' + (data.extra ? ' A payment fee may be added there. You see it before you pay.' : '') + '</p></form>';
     loadCheckout().catch(() => {}); // ready before they press Pay
   }
   box.innerHTML = h;

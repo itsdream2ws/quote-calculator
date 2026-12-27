@@ -15,7 +15,7 @@ function html(v, { logo, payUrl, paid, bank }) {
     d.items.map((l) => '<tr class="keep"><td>' + br(l.description) + '</td><td>' + esc(l.qty) + '</td><td>' + m(l.unitPrice) + '</td><td>' + m(l.amount) + '</td></tr>').join('') + '</tbody></table>' +
     '<table class="d-sums keep">' + (d.discount || d.tax ? sum('Subtotal', m(d.subtotal)) : '') + (d.discount ? sum('Discount', '−' + m(d.discount)) : '') +
     (d.tax ? sum(esc(d.taxLabel || 'GST') + ' ' + esc(d.taxRate) + '%', m(d.tax)) : '') + sum('Total', m(d.total), 'grand') + '</table>' +
-    (open && payUrl ? '<div class="d-block keep"><b>Pay by card or online</b><p><a data-pay>' + esc(payUrl) + '</a></p></div>'
+    (open && payUrl ? '<div class="d-block keep"><b>Pay by card or online</b><p><a data-pay>' + esc(payUrl) + '</a>' + (d.fee && d.fee.cover ? '' : '<br>A payment fee may be added. You see it before you pay.') + '</p></div>'
       : open && d.currency === 'INR' ? '<div class="d-block keep"><b>Pay by card</b><p>A secure card payment link will follow.</p></div>' : '') +
     (rows.length ? '<div class="d-block keep"><b>Pay by bank transfer</b><table class="d-bank">' + rows.map((r) => '<tr><td>' + r[0] + '</td><td data-copy>' + esc(r[1]) + '</td></tr>').join('') + '</table></div>' : '') +
     block('Payment details', d.payment) + block('Notes', d.notes) + block('Terms', d.terms);

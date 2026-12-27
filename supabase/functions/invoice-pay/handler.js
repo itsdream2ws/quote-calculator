@@ -21,15 +21,23 @@ export function createHandler({ db, rzp, isStaff, webhookSecret, now = () => Dat
     if (!pay && p.status === 'open') {
       // Approved by the bank but not collected yet. Razorpay normally does this by itself.
       const held = tries.find((x) => x.status === 'authorized');
-      if (held) pay = await rzp.post('/payments/' + held.id + '/capture', { amount: held.amount, currency: 'INR' }).catch(() => null);
+      if (held) {
+        const capture = (amount) => rzp.post('/payments/' + held.id + '/capture', { amount, currency: 'INR' }).catch(() => null);
+        pay = await capture(held.amount);
+        if (!pay && held.amount !== p.total_paise) pay = await capture(p.total_paise); // with the client's fee left out
+      }
     }
     if (!pay) return p;
     pay = await rzp.get('/payments/' + pay.id); // the full record, with the card details and Razorpay's fee
     const card = pay.card || {};
+    // With Razorpay's Customer Fee Bearer the client pays the invoice plus the fee, so what they paid can be
+    // more than the order. Paid or not is decided by the payment's status, never by comparing amounts.
+    const feeOnTop = pay.fee_bearer === 'customer' && pay.amount === p.total_paise ? pay.fee || 0 : 0;
     return db.updatePayment(p.id, {
       status: 'paid', payment_id: pay.id, paid_method: pay.method || null,
       card_type: card.type || null, card_network: card.network || null,
       international: pay.international == null ? null : !!pay.international,
+      paid_paise: pay.amount == null ? null : pay.amount + feeOnTop,
       razorpay_fee_paise: pay.fee == null ? null : pay.fee,
       paid_at: new Date(pay.created_at ? pay.created_at * 1000 : now()).toISOString()
     });
@@ -76,7 +84,8 @@ export function createHandler({ db, rzp, isStaff, webhookSecret, now = () => Dat
       invoice: { number: inv.invoice_number, date: d.date, client: inv.client_name, currency: d.currency, total: base,
         items: (d.items || []).map((l) => ({ description: l.description, qty: l.qty, amount: toPaise(l.amount) })) },
       company: { name: (d.company && d.company.name) || '', logo: await db.logo(inv.created_by) },
-      paid: paidView(list.find(counts)), blocked: blocked(inv), ready: rzp.ready, testMode: rzp.ready && testMode()
+      paid: paidView(list.find(counts)), blocked: blocked(inv), ready: rzp.ready, testMode: rzp.ready && testMode(),
+      extra: !(d.fee && d.fee.cover) // Razorpay may add its charge on top at checkout
     };
   }
 

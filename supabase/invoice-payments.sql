@@ -8,7 +8,7 @@ alter table public.invoices
   add column voided_at timestamptz;
 
 -- Not in use yet: what Razorpay charges for each way of paying, and whether that is added to the client's total.
--- For now the fee is built into the invoice prices. This is kept for Razorpay's Dynamic Convenience Fees.
+-- For now Razorpay adds its own fee at checkout, or it is built into the invoice prices. This is kept for Razorpay's Dynamic Convenience Fees.
 create table public.payment_methods (
   id          text primary key,
   label       text not null,
@@ -53,6 +53,7 @@ create table public.invoice_payments (
   card_type          text,     -- credit, debit, prepaid
   card_network       text,
   international      boolean,
+  paid_paise         bigint,   -- what the client really paid: the total, plus the fee if Razorpay charges it to them
   razorpay_fee_paise bigint,   -- the actual charge, GST included
   refund_due_paise   bigint not null default 0,  -- fee taken from someone who should not have paid one
   paid_at            timestamptz,

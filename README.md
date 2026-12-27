@@ -97,8 +97,8 @@ You can also look at the data in Supabase: **Table Editor** shows `quotes`, `inv
 ## Invoice app
 
 - **Log in** with the one shared username and password. Change the password under Settings.
-- **New invoice:** client, items, discount, save. Type the prices you want to keep; the page shows what the client pays and what you receive.
-- **Share** the payment link, send it on WhatsApp, or download a PDF or PNG. The client sees one price, presses Pay, and picks UPI, card, net banking or wallet in Razorpay's window.
+- **New invoice:** client, items, discount, save. The client sees the prices you type.
+- **Share** the payment link, send it on WhatsApp, or download a PDF or PNG. The client presses Pay and picks UPI, card, net banking or wallet in Razorpay's window.
 - **Email invoice** writes the email and makes the PDF. On a phone it opens the share sheet with the PDF attached; on a laptop it downloads the PDF and opens a new email. You press send in your own mail app, so it goes from whichever mailbox you choose there.
 - **Without a payment link**, invoices say a secure card payment link will follow. Tick "Put the payment link on invoices" in Settings once Razorpay can take the client's card. The link is never sent in test mode.
 - **Bank transfer details** are typed in Settings, stored behind the login, and shown on unpaid invoices only. Never put them in this repository.
@@ -106,7 +106,9 @@ You can also look at the data in Supabase: **Table Editor** shows `quotes`, `inv
 - **GST** is only charged once a GSTIN is saved in Settings.
 
 ### The payment fee
-Razorpay keeps a percentage of each payment plus 18% GST on that percentage. **For now the fee is built into the prices:** each price is raised to `price / (1 - fee x 1.18)`, rounded up to a whole rupee, so ₹10,000 becomes ₹10,367 at 3%. Every client pays the same price however they pay, and never sees a fee. Change the percentage under Settings, or untick it for one invoice.
+Invoices show the prices as typed. Razorpay's **Customer Fee Bearer** (switched on by Razorpay Support for the whole account) adds its fee at checkout, so someone paying by bank transfer pays only the invoice amount. Until it is on, the fee comes out of the payment. The app marks an invoice paid from the payment's status, so a fee on top of the invoice amount doesn't matter.
+
+An invoice can instead have the fee built in: tick "Build Razorpay's fee into the prices" and each price is raised to `price / (1 - fee x 1.18)`, rounded up to a whole rupee. Don't do both, or the client pays the fee twice.
 
 The rates for each way of paying (`payment_methods`, and `quote()` in `fees.js`) are kept but not used. They are for Razorpay's Dynamic Convenience Fees, if Razorpay turns that on. A separate fee may not be added for UPI or debit cards in India (Finance Ministry UPI MDR FAQ, September 2026, question 34; RBI circular RBI/2017-18/105, paragraph 6), and the database refuses it.
 

@@ -52,6 +52,7 @@ function world(over = {}) {
     post: async (p, b) => {
       if (w.fail) throw Object.assign(new Error(w.fail), { razorpay: true });
       w.calls.push([p, b]);
+      if (p.endsWith('/capture') && w.onlyCapture && b.amount !== w.onlyCapture) throw Object.assign(new Error('amount'), { razorpay: true });
       if (p.endsWith('/capture')) { const x = w.pays[p.split('/')[2]]; x.status = 'captured'; return x; }
       const id = 'order_' + ++w.n; w.tries[id] = []; return { id, status: 'created' };
     } };
@@ -79,6 +80,18 @@ w.pay('order_2', { method: 'card', card: { type: 'debit', network: 'Visa' }, int
 r = await w.do('info'); assert.strictEqual(r.paid.total, 1036700);
 assert.deepStrictEqual([w.rows[0].card_type, w.rows[0].card_network, w.rows[0].international, w.rows[0].razorpay_fee_paise], ['debit', 'Visa', true, 36700]);
 assert.deepStrictEqual(await w.do('pay'), { code: 200, paid: true });
+
+// Customer Fee Bearer: the client pays the invoice plus a fee. Still paid, whichever way Razorpay reports the amount.
+for (const pay of [{ amount: 1061100, fee: 24400 }, { amount: 1036700, fee: 24400, fee_bearer: 'customer' }]) {
+  w = world(); await w.do('pay'); w.pay('order_2', pay); assert.strictEqual(await w.hook('order_2'), 200);
+  assert.deepStrictEqual([w.rows[0].status, w.rows[0].total_paise, w.rows[0].paid_paise], ['paid', 1036700, 1061100]);
+}
+// Not collected yet, and Razorpay wants the amount without the fee.
+w = world(); await w.do('pay'); w.pay('order_2', { status: 'authorized', amount: 1061100 }); w.onlyCapture = 1036700;
+assert((await w.do('info')).paid); assert.strictEqual(w.calls.at(-1)[1].amount, 1036700);
+// The payment page only warns about a fee when the prices don't already include it.
+assert.strictEqual((await world().do('info')).extra, true);
+w = world(); w.inv.data.fee.cover = true; assert.strictEqual((await w.do('info')).extra, false);
 
 // Approved but not collected: the server collects it. If that fails, it stays unpaid and is tried again.
 w = world(); await w.do('pay'); w.pay('order_2', { status: 'authorized' }); w.fail = 'busy';
