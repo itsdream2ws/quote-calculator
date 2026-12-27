@@ -86,7 +86,9 @@ assert(hasFile([leaf('TEXT', 'PLAIN', 9), leaf('IMAGE', 'JPEG', 90000, 'inline')
   const h = createHandler({ db, mailbox: ME, ready: true, now: () => now, log: () => {}, userOf: async () => user, readMail: async (o) => { reads++; if (fail) throw fail; return mail.filter(o.relevant).map((m) => (o.whole ? { ...m, raw: 'raw' } : m)); },
     parse: async () => ({ text: 'Paid', attachments: [{ name: '../a\u202e.png', bytes: Uint8Array.from([137, 80, 78, 71]), base64: 'iVBORw==' }, { name: 'x.html', bytes: Buffer.from('<html>'), base64: 'x' }] }) });
   const ask = async (action, o = {}) => { const r = await h(new Request('http://x', { method: 'POST', body: JSON.stringify({ action, ...o }) })); return { code: r.status, ...(await r.json()) }; };
-  let r = await ask('replies'); assert(r.failed === false && rows[0].replied_at === first.at && !('paid' in rows[0])); await ask('replies'); assert.strictEqual(reads, 1);
+  let r = await ask('replies'); assert(r.failed === false && rows[0].replied_at === first.at && !('paid' in rows[0])); assert((await ask('replies')).skipped); assert.strictEqual(reads, 1);
+  // Refresh looks again 3 seconds after the last look, and says so when it didn't look
+  assert((await ask('replies', { now: true })).skipped); now += 4000; assert((await ask('replies')).skipped); assert(!(await ask('replies', { now: true })).skipped); assert.strictEqual(reads, 2);
   r = await ask('reply', { invoiceId: 'i1' }); assert.deepStrictEqual([r.replies[0].text, r.replies[0].files, r.replies[0].others, r.replies[0].sentTo], ['Paid', [{ name: '..a.png', type: 'image/png', base64: 'iVBORw==' }], ['x.html'], 'Guest@example.com']);
   assert.deepStrictEqual((await ask('reply', { invoiceId: 'nope' })).replies, []);
   now += 61000; fail = Object.assign(new Error('IMAP'), { refused: true }); r = await ask('replies'); assert(r.failed && r.checkedAt); const n = reads;

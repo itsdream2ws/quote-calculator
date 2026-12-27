@@ -2,9 +2,9 @@
 // Data lives in Supabase (tables invoices, invoice_settings, invoice_payments).
 // Two kinds of login: the admin does everything; staff make and email invoices. Hiding buttons here is only
 // for tidiness: the database refuses the rest (supabase/invoice-payments.sql).
-import { toPaise, costRate, priceWithFee, received } from '../supabase/functions/invoice-pay/fees.js?v=17';
-import { callServer, esc, money, fmtDate, isLogo, EMAIL_URL, clean, cleanAll } from './shared.js?v=17';
-import { makeInvoice, loadPdf, deliver, download, canShare } from './document.js?v=17';
+import { toPaise, costRate, priceWithFee, received } from '../supabase/functions/invoice-pay/fees.js?v=18';
+import { callServer, esc, money, fmtDate, isLogo, EMAIL_URL, clean, cleanAll } from './shared.js?v=18';
+import { makeInvoice, loadPdf, deliver, download, canShare } from './document.js?v=18';
 
 const $ = (id) => document.getElementById(id);
 const cfg = window.QC_CONFIG;
@@ -147,6 +147,10 @@ function nextNumber(date) {
 $('saveBtn').addEventListener('click', async () => {
   if (saving) return;
   clearErrors();
+  if (!isFresh) {
+    say('saveMsg', 'One moment…'); $('saveBtn').disabled = true;
+    try { await fresh(); say('saveMsg', ''); } catch (err) { return say('saveMsg', 'Not saved. ' + explain(err), 'err'); } finally { $('saveBtn').disabled = false; }
+  }
   if (!profile.companyName && !admin) return say('saveMsg', 'Ask the admin to add the business details in Settings first.', 'err');
   if (!profile.companyName) { show('settings'); say('bizMsg', 'Add your business name first. It goes on every invoice.', 'err'); $('sName').focus(); return; }
   const errs = validate(draft);
@@ -183,7 +187,7 @@ $('saveBtn').addEventListener('click', async () => {
       }
     }
     invoices = invoices.filter((v) => v.id !== row.id).concat(row);
-    draft = blank(); keepDraft(); renderForm(); renderList(); openDetail(row.id);
+    draft = blank(); keepDraft(); renderForm(); renderList(); remember(); openDetail(row.id);
     toast('Saved as ' + row.invoice_number);
   } catch (err) { say('saveMsg', 'Not saved. ' + explain(err), 'err'); } finally { saving = false; $('saveBtn').disabled = false; }
 });
@@ -217,13 +221,13 @@ $('hSearch').addEventListener('input', renderList); $('hStatus').addEventListene
 $('list').addEventListener('click', (e) => { const b = e.target.closest('[data-id]'); if (b) openDetail(b.dataset.id); });
 async function reload() {
   [invoices, payments, emails] = await Promise.all([fetchAll('invoices', 'id'), fetchAll('invoice_payments', 'id'), fetchAll('invoice_emails', 'id')]);
-  renderList();
+  renderList(); remember();
 }
 async function checkPayments(loud) {
   try {
     if (server && server.ready && payments.some((p) => p.status === 'open')) await run('refresh', {});
-    await reload(); await askReplies(loud); if (loud) say('hMsg', 'Up to date.', 'good');
-  } catch (err) { if (loud) say('hMsg', explain(err), 'err'); }
+    await (isFresh ? reload() : fresh()); const looked = await askReplies(loud); if (loud) say('hMsg', looked ? 'Up to date.' : '', 'good');
+  } catch (err) { if (loud || !isFresh) say('hMsg', (isFresh ? '' : 'Showing what was saved on this device. ') + explain(err), 'err'); }
 }
 $('refreshBtn').addEventListener('click', () => { say('hMsg', 'Checking…'); checkPayments(true); });
 
@@ -276,7 +280,7 @@ let mail = null;
 const canPost = () => !!(post && post.ready);
 // Can the server send from the billing mailbox? Remembers the answer, and asks again if there wasn't one.
 let asking = null;
-const askPost = () => asking || (asking = run('status', {}, EMAIL_URL).catch(() => null).then((r) => { post = r; asking = null; }));
+const askPost = () => asking || (asking = run('status', {}, EMAIL_URL).catch(() => null).then((r) => { post = r; asking = null; remember(); }));
 const lastEmail = (id) => emails.filter((m) => m.invoice_id === id && (m.status === 'sent' || m.status === 'unknown')).sort((a, b) => a.created_at.localeCompare(b.created_at)).pop();
 const lastReply = (id) => emails.filter((m) => m.invoice_id === id && m.replied_at).sort((a, b) => a.replied_at.localeCompare(b.replied_at)).pop();
 const when = (iso) => new Date(iso).toLocaleString('en-GB', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
@@ -308,15 +312,26 @@ const bodyFor = (v, link) => { const bank = bankReady(profile), due = v.data.due
 let checking = null, askedAt = 0;
 const opened = new Map(); // replies already read, so opening the invoice again is quick
 function askReplies(loud) {
-  if (!user || checking || document.hidden || (!loud && Date.now() - askedAt < 120000)) return checking;
-  askedAt = Date.now();
+  if (!user || (document.hidden && !loud)) return null;
+  if (checking) return loud ? checking.then(() => askReplies(true)) : checking; // someone who presses Refresh gets a look that starts after the press
+  if (!loud && Date.now() - askedAt < 15000) return null;
+  askedAt = Date.now(); say('hReplies', 'Checking for replies…');
   return checking = (async () => {
+    let looked = false;
     try {
-      const r = await run('replies', {}, EMAIL_URL);
-      emails = await fetchAll('invoice_emails', 'id'); renderList();
-      say('hReplies', r.failed ? 'Replies can\'t be checked right now' + (r.checkedAt ? '. Last checked ' + when(r.checkedAt) : '') + '. Look in the billing inbox.' : r.checkedAt ? 'Replies last checked ' + when(r.checkedAt) + '.' : '');
-    } catch (err) { say('hReplies', 'Replies can\'t be checked right now. Look in the billing inbox.'); }
-    checking = null;
+      let r = await run('replies', { now: !!loud }, EMAIL_URL);
+      for (let i = 0; loud && r.skipped && i < 3; i++) { await new Promise((done) => setTimeout(done, 3000)); r = await run('replies', { now: true }, EMAIL_URL); }
+      const had = new Map(emails.map((m) => [m.id, m.replied_at]));
+      emails = await fetchAll('invoice_emails', 'id'); renderList(); remember();
+      const news = emails.filter((m) => m.replied_at && had.has(m.id) && had.get(m.id) !== m.replied_at).map((m) => invoices.find((v) => v.id === m.invoice_id)).filter(Boolean);
+      if (news.length) {
+        toast('New reply from ' + news.map((v) => v.client_name).join(', '));
+        if (dlg.open && !mail && news.some((v) => v.id === dlg.dataset.id)) openDetail(dlg.dataset.id);
+      }
+      say('hReplies', r.failed ? 'Replies can\'t be checked right now' + (r.checkedAt ? '. Last checked ' + when(r.checkedAt) : '') + '. Look in the billing inbox.' : r.checkedAt ? 'Replies last checked ' + when(r.checkedAt) + '.' : '', r.failed ? 'err' : '');
+      looked = !r.failed && !r.skipped;
+    } catch (err) { say('hReplies', 'Replies can\'t be checked right now. Look in the billing inbox.', 'err'); }
+    checking = null; return looked;
   })();
 }
 async function showReply(v) {
@@ -383,7 +398,7 @@ async function postMail(again) {
     const r = await run('send', { sendId: m.id, invoiceId: m.v.id, updatedAt: m.v.updated_at, to, subject: $('mSubject').value, text: $('mBody').value, pdf: await toBase64(m.file), again }, EMAIL_URL);
     emails = await fetchAll('invoice_emails', 'id').catch(() => [...emails, { invoice_id: m.v.id, to_email: r.to, status: 'sent', sent_at: r.at, created_at: r.at }]);
     renderList();
-    toast('Sent to ' + r.to);
+    remember(); toast('Sent to ' + r.to);
     if (here()) { openDetail(m.v.id); say('dMsg', 'Sent to ' + r.to + '.' + (r.copied === false ? ' A copy could not be saved in the Sent folder.' : ''), 'good'); }
     return;
   } catch (err) {
@@ -434,8 +449,14 @@ function startFrom(d) {
 dlg.addEventListener('click', async (e) => {
   if (e.target === dlg) return dlg.close();
   const b = e.target.closest('[data-act]'); if (!b) return;
-  const v = invoices.find((x) => x.id === dlg.dataset.id), act = b.dataset.act;
+  const act = b.dataset.act, id = dlg.dataset.id;
   if (act === 'close') return dlg.close();
+  if (!isFresh) {
+    b.disabled = true; say('dMsg', 'One moment…');
+    try { await fresh(); say('dMsg', ''); } catch (err) { return say('dMsg', explain(err), 'err'); } finally { b.disabled = false; }
+    if (!dlg.open || dlg.dataset.id !== id) return;
+  }
+  const v = invoices.find((x) => x.id === id);
   if (act === 'edit') return startFrom({ id: v.id, number: v.invoice_number, ...toDraft(v) });
   if (act === 'copy') return startFrom({ id: null, ...toDraft(v), fee: null, date: today(), due: '' });
   if (act === 'mail') return openMail(v);
@@ -465,13 +486,13 @@ dlg.addEventListener('click', async (e) => {
     }
     if (act === 'bankpaid' || act === 'bankundo') {
       Object.assign(v, ok(await sb.from('invoices').update({ bank_paid_at: act === 'bankpaid' ? new Date().toISOString() : null }).eq('id', v.id).select().single()));
-      renderList(); openDetail(v.id); toast(act === 'bankpaid' ? 'Marked as paid' : 'Back to unpaid');
+      renderList(); remember(); openDetail(v.id); toast(act === 'bankpaid' ? 'Marked as paid' : 'Back to unpaid');
     }
     if (act === 'void') {
       if (!confirm('Cancel ' + v.invoice_number + '? It stays in your history, but the client can no longer pay it.')) return;
       if (server && server.ready && (await run('closeOrders', { invoiceId: v.id })).paid) { await reload(); openDetail(v.id); return say('dMsg', 'This invoice was just paid, so it was not cancelled.', 'err'); }
       Object.assign(v, ok(await sb.from('invoices').update({ voided_at: new Date().toISOString() }).eq('id', v.id).select().single()));
-      renderList(); openDetail(v.id);
+      renderList(); remember(); openDetail(v.id);
     }
   } catch (err) { say('dMsg', explain(err), 'err'); } finally { b.disabled = false; }
 });
@@ -501,7 +522,7 @@ const renderLogo = () => { $('logoBox').innerHTML = isLogo(profile.logo) ? '<img
 async function saveProfile(patch, okText, msg = 'bizMsg') {
   const next = cleanAll({ ...profile, ...patch });
   say(msg, 'Saving…');
-  try { ok(await sb.from('invoice_settings').upsert({ id: 1, data: next }, { onConflict: 'id' })); profile = next; renderLogo(); say(msg, okText, 'good'); return true; }
+  try { ok(await sb.from('invoice_settings').upsert({ id: 1, data: next }, { onConflict: 'id' })); profile = next; remember(); renderLogo(); say(msg, okText, 'good'); return true; }
   catch (err) { say(msg, 'Not saved. ' + explain(err), 'err'); }
 }
 $('bizSave').addEventListener('click', () => {
@@ -552,7 +573,7 @@ $('pwSave').addEventListener('click', async () => {
   if ($('newPw').value.length < 10) return say('pwMsg', 'Use at least 10 characters.', 'err');
   try { ok(await sb.auth.updateUser({ password: $('newPw').value })); $('newPw').value = ''; say('pwMsg', 'Password changed.', 'good'); } catch (err) { say('pwMsg', explain(err), 'err'); }
 });
-const logOut = async () => { await sb.auth.signOut({ scope: 'local' }); localStorage.removeItem(DRAFT); location.reload(); };
+const logOut = async () => { user = null; forget(); await sb.auth.signOut({ scope: 'local' }); localStorage.removeItem(DRAFT); location.reload(); };
 $('logout').addEventListener('click', logOut);
 $('staffOut').addEventListener('click', () => { if (confirm('Log out?')) logOut(); });
 
@@ -560,7 +581,13 @@ $('staffOut').addEventListener('click', () => { if (confirm('Log out?')) logOut(
 function show(view) {
   document.querySelectorAll('.view').forEach((s) => s.classList.toggle('hidden', s.id !== 'view-' + view));
   document.querySelectorAll('.tabs button').forEach((b) => b.dataset.view === view ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current'));
-  if (view === 'settings') renderSettings();
+  if (view === 'settings') {
+    renderSettings();
+    if (!isFresh) { // never edit old settings
+      const page = $('view-settings'); page.inert = true; say('bizMsg', 'One moment…');
+      fresh().then(() => { renderSettings(); page.inert = false; say('bizMsg', ''); }, (err) => say('bizMsg', explain(err) + ' Then open Settings again.', 'err'));
+    } else $('view-settings').inert = false;
+  }
   if (view === 'history') { say('hMsg', ''); renderList(); checkPayments(false); }
   scrollTo(0, 0);
 }
@@ -582,22 +609,62 @@ async function withDefaults(saved) {
   if (admin && Object.keys(p).some((k) => !(k in saved))) ok(await sb.from('invoice_settings').upsert({ id: 1, data: p }, { onConflict: 'id' }));
   return p;
 }
-async function start(u) {
-  user = u;
+// The last known data is kept on this device, so the app opens at once and then brings itself up to date.
+// It belongs to one login, and is deleted on logout. Anything that saves, sends or makes a PDF waits for the current data.
+const COPY = 'inv.copy';
+const forget = () => localStorage.removeItem(COPY);
+function remember() {
+  if (!user || !isFresh) return;
+  try { localStorage.setItem(COPY, JSON.stringify({ of: user.id, admin, profile, invoices, payments, emails, post })); } catch (e) { forget(); } // no room: open the slower way
+}
+function lastKnown(id) {
+  try { const c = JSON.parse(localStorage.getItem(COPY)); return c && c.of === id && Array.isArray(c.invoices) && Array.isArray(c.emails) && Array.isArray(c.payments) && c.profile ? c : null; } catch (e) { return null; }
+}
+let isFresh = false, freshening = null;
+// Resolves once the data on screen is current. Tries again if the last try failed.
+const fresh = () => isFresh ? Promise.resolve() : freshening || (freshening = refresh().finally(() => { freshening = null; }));
+async function refresh() {
+  const { data, error } = await sb.auth.getSession();
+  if (!data.session) throw error && error.name === 'AuthRetryableFetchError' ? new Error('No connection. Check the internet and try again.') : Object.assign(new Error('You have been logged out. Log in again.'), { out: true });
   const [p, role] = await Promise.all([sb.from('invoice_settings').select('data').eq('id', 1).maybeSingle().then(ok), sb.rpc('invoice_role').then(ok), reload()]);
-  if (!role) { await sb.auth.signOut({ scope: 'local' }); throw new Error('This login isn\'t for the invoice app.'); }
+  if (!role) { forget(); await sb.auth.signOut({ scope: 'local' }); throw Object.assign(new Error('This login isn\'t for the invoice app.'), { out: true }); }
   admin = role === 'admin';
+  profile = await withDefaults((p && p.data) || {});
+  isFresh = true; remember();
+}
+function forRole() {
   document.querySelectorAll('.admin').forEach((e) => { e.hidden = !admin; }); $('staffOut').hidden = admin;
   if (!CARDS) document.querySelectorAll('.rzp').forEach((e) => { e.hidden = true; });
-  profile = await withDefaults((p && p.data) || {});
-  if (CARDS) server = await run('status', {}).catch(() => null);
-  askReplies(); askPost(); // not waited for: the first screen doesn't need it
+}
+function toLogin(text) {
+  $('splash').hidden = true; $('app').classList.add('hidden'); if (dlg.open) dlg.close();
+  invoices = payments = emails = []; profile = {}; user = null; $('list').innerHTML = ''; // nothing of the last person stays on screen
+  $('login').classList.remove('hidden'); say('loginMsg', text || '', 'err');
+}
+function open() {
+  forRole();
   try { draft = JSON.parse(localStorage.getItem(DRAFT)); } catch (e) { draft = null; }
   if (!draft || !Array.isArray(draft.items) || !draft.items.length || typeof draft.cover !== 'boolean') draft = blank();
   $('splash').hidden = true; $('login').classList.add('hidden'); $('app').classList.remove('hidden');
   if (!admin || !CARDS) draft.cover = false;
   renderForm(); show('edit');
   setTimeout(() => loadPdf().catch(() => {}), 1500); // ready by the time an invoice is
+}
+async function start(u) {
+  user = u; isFresh = false;
+  const was = lastKnown(u.id);
+  if (was) {
+    ({ admin, profile, invoices, payments, emails, post } = was); renderList(); open();
+    const untouched = JSON.stringify(blank());
+    try { await fresh(); } catch (err) {
+      if (err.out) { forget(); return toLogin(err.message); }
+      return say('hMsg', 'Showing what was saved on this device. ' + explain(err), 'err');
+    }
+    forRole(); renderList();
+    if (JSON.stringify(draft) === untouched && !$('view-edit').contains(document.activeElement)) { draft = blank(); renderForm(); } else renderSums();
+  } else { await fresh(); if (CARDS) server = await run('status', {}).catch(() => null); open(); }
+  if (was && CARDS) server = await run('status', {}).catch(() => null);
+  askReplies(); askPost(); // not waited for: the first screen doesn't need it
 }
 $('login').addEventListener('submit', async (e) => {
   e.preventDefault();
@@ -623,11 +690,14 @@ async function checkVersion() {
   $('update').hidden = false;
 }
 $('updateBtn').addEventListener('click', () => location.reload());
-document.addEventListener('visibilitychange', () => { if (!document.hidden) checkVersion(); });
-window.addEventListener('focus', checkVersion);
-setInterval(() => { checkVersion(); if (user) askReplies(); }, 5 * 60000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) { checkVersion(); askReplies(); } });
+window.addEventListener('focus', () => { checkVersion(); askReplies(); });
+setInterval(checkVersion, 5 * 60000);
+setInterval(() => askReplies(), 60000);
 (async () => {
+  let u = null; try { u = JSON.parse(localStorage.getItem('inv.auth')).user; } catch (e) { /* not logged in */ }
+  if (u && lastKnown(u.id)) return start(u); // checks the login while the app is already open
   const { data } = await sb.auth.getSession();
-  if (data.session) { try { return await start(data.session.user); } catch (err) { say('loginMsg', explain(err), 'err'); } }
-  $('splash').hidden = true; $('login').classList.remove('hidden');
+  if (!data.session) { forget(); return toLogin(); }
+  try { await start(data.session.user); } catch (err) { toLogin(explain(err)); }
 })();

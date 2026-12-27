@@ -1,6 +1,8 @@
 // Small helpers used by both the app and the payment page.
 const cfg = window.QC_CONFIG;
-export const FN_URL = cfg.supabaseUrl + '/functions/v1/invoice-pay';
+// Run next to the database (Tokyo): these functions ask it several things in a row.
+const NEAR = '?forceFunctionRegion=ap-northeast-1';
+export const FN_URL = cfg.supabaseUrl + '/functions/v1/invoice-pay' + NEAR;
 
 export const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 export const br = (s) => esc(s).replace(/\n/g, '<br>');
@@ -12,7 +14,7 @@ export function money(paise, currency = 'INR') {
 export const fmtDate = (iso) => iso ? new Date(iso.length === 10 ? iso + 'T00:00:00' : iso).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }) : '';
 export const isLogo = (s) => /^data:image\/(png|jpeg|webp|gif);base64,[a-z0-9+/=]+$/i.test(s || '');
 
-export const EMAIL_URL = cfg.supabaseUrl + '/functions/v1/invoice-email';
+export const EMAIL_URL = cfg.supabaseUrl + '/functions/v1/invoice-email' + NEAR;
 // Text pasted from a PDF or a bank's site can carry invisible characters. The database refuses some of them, and
 // others make a correct code look wrong. Line breaks, tabs and the joiners Indian scripts and emoji need are kept.
 export const clean = (s) => s.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F\u00AD\u200B\u200E\u200F\u202A-\u202E\u2060\u2066-\u2069\uFEFF\uFFFE\uFFFF]/g, '')
