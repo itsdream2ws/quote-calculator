@@ -2,9 +2,9 @@
 // Data lives in Supabase (tables invoices, invoice_settings, invoice_payments).
 // Two kinds of login: the admin does everything; staff make and email invoices. Hiding buttons here is only
 // for tidiness: the database refuses the rest (supabase/invoice-payments.sql).
-import { toPaise, costRate, priceWithFee, received } from '../supabase/functions/invoice-pay/fees.js?v=19';
-import { callServer, esc, money, fmtDate, isLogo, EMAIL_URL, clean, cleanAll } from './shared.js?v=19';
-import { makeInvoice, loadPdf, deliver, download, canShare } from './document.js?v=19';
+import { toPaise, costRate, priceWithFee, received } from '../supabase/functions/invoice-pay/fees.js?v=20';
+import { callServer, esc, money, fmtDate, isLogo, EMAIL_URL, clean, cleanAll } from './shared.js?v=20';
+import { makeInvoice, loadPdf, deliver, download, canShare } from './document.js?v=20';
 
 const $ = (id) => document.getElementById(id);
 const cfg = window.QC_CONFIG;
@@ -216,7 +216,29 @@ function renderList() {
     return '<li><button data-id="' + esc(v.id) + '"><span class="who"><b>' + esc(v.client_name) + '</b><small>' + esc(v.invoice_number) + ', ' + esc(fmtDate(v.invoice_date)) + '</small>' + mailMark(v) + '</span>' +
       '<span class="amt">' + money(toPaise(v.total), v.data.currency) + '<small><i class="tag ' + s.toLowerCase() + '">' + s + '</i></small></span></button></li>'; }).join('') ||
     '<li class="muted empty">' + (invoices.length ? 'No invoices match.' : 'No invoices yet. The ones you save appear here.') + '</li>';
+  renderAttention();
 }
+
+// ---------- invoices that are stuck ----------
+// Shown to both logins, never to a client. Any email to the client starts the wait again.
+const DAY = 86400000, QUIET_DAYS = 3, UNPAID_DAYS = 2;
+function stuck(v, now = Date.now()) {
+  if (statusOf(v) !== 'Unpaid') return null;
+  const m = emails.filter((x) => x.invoice_id === v.id && (x.status === 'sent' || x.status === 'unknown')).sort((a, b) => a.created_at.localeCompare(b.created_at)).pop();
+  if (!m) return null; // not emailed yet
+  if (m.bounced_at) return { since: Date.parse(m.bounced_at), text: 'Email to ' + m.to_email + ' was not delivered' };
+  if (m.status === 'unknown') return { since: Date.parse(m.created_at), text: 'Email may not have gone, check the Sent folder' };
+  const r = lastReply(v.id), sent = Date.parse(m.created_at), replied = r ? Date.parse(r.replied_at) : 0, since = Math.max(sent, replied), days = Math.floor((now - since) / DAY);
+  if (days < (r ? UNPAID_DAYS : QUIET_DAYS)) return null;
+  return { since, text: !r ? 'No reply for ' + days + ' days' : replied > sent ? 'Replied ' + days + ' days ago, not marked as paid' : 'You wrote ' + days + ' days ago, still not marked as paid' };
+}
+function renderAttention() {
+  const rows = invoices.map((v) => ({ v, s: stuck(v) })).filter((x) => x.s).sort((a, b) => a.s.since - b.s.since);
+  $('attention').hidden = !rows.length;
+  $('attentionCount').textContent = rows.length === 1 ? '1 invoice needs attention' : rows.length + ' invoices need attention';
+  $('attentionList').innerHTML = rows.map(({ v, s }) => '<li><button data-id="' + esc(v.id) + '"><span class="who"><b>' + esc(v.client_name) + '</b><small>' + esc(v.invoice_number) + '</small><small class="mark unsure">' + esc(s.text) + '</small></span><span class="amt">' + money(toPaise(v.total), v.data.currency) + '</span></button></li>').join('');
+}
+$('attentionList').addEventListener('click', (e) => { const b = e.target.closest('[data-id]'); if (b) openDetail(b.dataset.id); });
 $('hSearch').addEventListener('input', renderList); $('hStatus').addEventListener('change', renderList);
 $('list').addEventListener('click', (e) => { const b = e.target.closest('[data-id]'); if (b) openDetail(b.dataset.id); });
 async function reload() {
@@ -689,6 +711,7 @@ $('staffOut').addEventListener('click', () => { if (confirm('Log out?')) logOut(
 function show(view) {
   document.querySelectorAll('.view').forEach((s) => s.classList.toggle('hidden', s.id !== 'view-' + view));
   document.querySelectorAll('.tabs button').forEach((b) => b.dataset.view === view ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current'));
+  $('attention').classList.toggle('hidden', view === 'settings'); $('attention').open = view === 'history'; // folded while typing an invoice
   if (view === 'settings') {
     renderSettings();
     if (!isFresh) { // never edit old settings
