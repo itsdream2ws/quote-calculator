@@ -1,6 +1,6 @@
 // Lets phones and laptops install the app, and opens it when the connection is poor.
 // Always tries the network first, so updates show straight away. Invoices are never stored here.
-const CACHE = 'invoices-v10';
+const CACHE = 'invoices-v11';
 self.addEventListener('install', () => self.skipWaiting());
 self.addEventListener('activate', (e) => e.waitUntil(clients.claim()));
 self.addEventListener('fetch', (e) => {
