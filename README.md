@@ -101,13 +101,15 @@ You can also look at the data in Supabase: **Table Editor** shows `quotes`, `inv
 - **New invoice:** client, items, discount, save. The client sees the prices you type.
 - **Share** the payment link, send it on WhatsApp, or download a PDF or PNG. The client presses Pay and picks UPI, card, net banking or wallet in Razorpay's window.
 - **Email invoice** writes the email and makes the PDF. On a phone it opens the share sheet with the PDF attached; on a laptop it downloads the PDF and opens a new email. You press send in your own mail app, so it goes from whichever mailbox you choose there.
-- **How clients pay:** invoices ask for a bank transfer only, with the IFSC for clients in India and the SWIFT code for clients abroad. Tick "Put the payment link on invoices" in Settings to add card payment once Razorpay approves it. The link is never sent in test mode.
+- **How clients pay:** invoices ask for a bank transfer only, with the IFSC for clients in India and the SWIFT code for clients abroad. The Razorpay parts are hidden: set `cardPayments: true` in `config.js` to bring them back once Razorpay approves the account, then tick "Put the payment link on invoices" in Settings. The link is never sent in test mode.
 - **Bank transfer details** are typed in Settings, stored behind the login, and shown on unpaid invoices only. Never put them in this repository.
 - **Mark as paid** is for bank transfers, once the money is in the account. It stops the card link, and **Undo paid** reverses it. A client's transfer confirmation alone is not proof of payment.
 - **History** lists every saved invoice as Unpaid, Paid or Cancelled. Invoices are never deleted, and a paid invoice can't be changed.
 - **GST** is only charged once a GSTIN is saved in Settings.
 
 ### The payment fee
+Only applies with `cardPayments: true` in `config.js`.
+
 Invoices show the prices as typed. Razorpay's **Customer Fee Bearer** (switched on by Razorpay Support for the whole account) adds its fee at checkout, so someone paying by bank transfer pays only the invoice amount. Until it is on, the fee comes out of the payment. The app marks an invoice paid from the payment's status, so a fee on top of the invoice amount doesn't matter.
 
 An invoice can instead have the fee built in: tick "Build Razorpay's fee into the prices" and each price is raised to `price / (1 - fee x 1.18)`, rounded up to a whole rupee. Don't do both, or the client pays the fee twice.

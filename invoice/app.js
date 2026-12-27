@@ -10,6 +10,7 @@ const $ = (id) => document.getElementById(id);
 const cfg = window.QC_CONFIG;
 const sb = window.supabase.createClient(cfg.supabaseUrl, cfg.supabaseKey, { auth: { storageKey: 'inv.auth', detectSessionInUrl: false } });
 const DRAFT = 'inv.draft';
+const CARDS = cfg.cardPayments === true; // Razorpay: off in config.js means bank transfer only
 
 let user = null, admin = false, invoices = [], payments = [], emails = [], profile = {}, server = null, post = null;
 let draft = null, saving = false;
@@ -257,7 +258,7 @@ function openDetail(id) {
       (noWayToPay(v, wantsLink()) ? '<p class="note warn">' + noWayText() + '</p>' : '') +
       '<div class="acts"><button class="btn primary" data-act="mail">Email invoice</button>' + (linkWorks() ? '<button class="btn" data-act="share">Share payment link</button>' +
       '<a class="btn" target="_blank" rel="noopener" href="https://wa.me/' + phone + '?text=' + encodeURIComponent(text) + '">Send on WhatsApp</a>' : '') +
-      '<a class="btn" target="_blank" rel="noopener" href="' + esc(payUrl(v)) + '">See what the client sees</a></div>' : '') +
+      (CARDS ? '<a class="btn" target="_blank" rel="noopener" href="' + esc(payUrl(v)) + '">See what the client sees</a>' : '') + '</div>' : '') +
     '<div class="acts"><button class="btn" data-act="pdf">PDF</button><button class="btn" data-act="png">Image (PNG)</button><button class="btn" data-act="copy">Copy as new</button>' +
     (!admin ? '' : s === 'Unpaid' ? '<button class="btn" data-act="bankpaid">Mark as paid</button>' : v.bank_paid_at ? '<button class="btn" data-act="bankundo">Undo paid</button>' : '') +
     (s === 'Unpaid' && inr ? '<button class="btn" data-act="edit">Edit</button>' : '') +
@@ -532,12 +533,13 @@ async function start(u) {
   if (!role) { await sb.auth.signOut({ scope: 'local' }); throw new Error('This login isn\'t for the invoice app.'); }
   admin = role === 'admin';
   document.querySelectorAll('.admin').forEach((e) => { e.hidden = !admin; }); $('staffOut').hidden = admin;
+  if (!CARDS) document.querySelectorAll('.rzp').forEach((e) => { e.hidden = true; });
   profile = await withDefaults((p && p.data) || {});
-  [server, post] = await Promise.all([run('status', {}).catch(() => null), run('status', {}, EMAIL_URL).catch(() => null)]);
+  [server, post] = await Promise.all([CARDS ? run('status', {}).catch(() => null) : null, run('status', {}, EMAIL_URL).catch(() => null)]);
   try { draft = JSON.parse(localStorage.getItem(DRAFT)); } catch (e) { draft = null; }
   if (!draft || !Array.isArray(draft.items) || !draft.items.length || typeof draft.cover !== 'boolean') draft = blank();
   $('login').classList.add('hidden'); $('app').classList.remove('hidden');
-  if (!admin) draft.cover = false;
+  if (!admin || !CARDS) draft.cover = false;
   renderForm(); show('edit');
 }
 $('login').addEventListener('submit', async (e) => {
