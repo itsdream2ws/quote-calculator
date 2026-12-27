@@ -463,8 +463,9 @@ document.querySelector('.tabs').addEventListener('click', (e) => { const b = e.t
 
 async function start(u) {
   user = u;
-  const [p, isAdmin] = await Promise.all([sb.from('invoice_settings').select('data').eq('id', 1).maybeSingle().then(ok), sb.rpc('is_invoice_admin').then(ok), reload()]);
-  admin = isAdmin === true;
+  const [p, role] = await Promise.all([sb.from('invoice_settings').select('data').eq('id', 1).maybeSingle().then(ok), sb.rpc('invoice_role').then(ok), reload()]);
+  if (!role) { await sb.auth.signOut({ scope: 'local' }); throw new Error('This login isn\'t for the invoice app.'); }
+  admin = role === 'admin';
   document.querySelectorAll('.admin').forEach((e) => { e.hidden = !admin; }); $('staffOut').hidden = admin;
   profile = (p && p.data) || {};
   server = await run('status', {}).catch(() => null);
@@ -480,7 +481,7 @@ $('login').addEventListener('submit', async (e) => {
   if (!name || !f.password.value) return say('loginMsg', 'Enter the username and password.', 'err');
   b.disabled = true; say('loginMsg', 'Logging in…');
   try {
-    const r = ok(await sb.auth.signInWithPassword({ email: name.includes('@') ? name : name + '@' + cfg.agentEmailDomain, password: f.password.value }));
+    const r = ok(await sb.auth.signInWithPassword({ email: name.includes('@') ? name : name + '@invoices.local', password: f.password.value }));
     f.password.value = ''; await start(r.user); say('loginMsg', '');
   } catch (err) { say('loginMsg', /invalid login/i.test(err.message) ? 'Wrong username or password.' : explain(err), 'err'); } finally { b.disabled = false; }
 });

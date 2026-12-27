@@ -48,7 +48,8 @@ async function isStaff(req: Request) {
   const token = (req.headers.get('authorization') || '').replace(/^Bearer /i, '');
   if (!token || token.startsWith('sb_')) return false;
   const { data, error } = await sb.auth.getUser(token);
-  return !error && !!data.user && !data.user.is_anonymous;
+  if (error || !data.user) return false;
+  return !!ok(await sb.from('invoice_users').select('role').eq('user_id', data.user.id).maybeSingle()); // the invoice app's own logins only
 }
 
 Deno.serve(createHandler({ db, rzp, isStaff, webhookSecret: env('RAZORPAY_WEBHOOK_SECRET') }));

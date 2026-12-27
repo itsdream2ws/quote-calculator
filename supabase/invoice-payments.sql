@@ -100,24 +100,29 @@ grant select on public.invoices, public.agent_profiles, public.payment_methods t
 grant select, insert, update on public.invoice_payments to service_role;
 
 -- ---------------------------------------------------------------------------
--- Two kinds of login for the invoice app. Admins do everything. Everyone else can make, view, correct and
--- email invoices, but can't change the business or bank details, mark invoices paid, cancel or delete them.
--- These rules hold in the database, so they don't depend on which buttons a page shows.
--- Admins are listed here by hand; nobody can add themselves:
---   insert into public.invoice_admins select id from auth.users where email = 'horeb@agents.local';
-create table public.invoice_admins (user_id uuid primary key references auth.users (id) on delete cascade);
-alter table public.invoice_admins enable row level security; -- and no policies: the browser can't read or write it
-revoke all on public.invoice_admins from anon, authenticated;
+-- The invoice app is separate from the quote site: its own logins (name@invoices.local), its own settings, its
+-- own invoices. is_staff() only accepts @agents.local, so these logins can't open quotes, prices or suppliers,
+-- and quote site agents can't open the invoice app's data. Admins do everything here. Staff can make, view,
+-- correct and email invoices, but can't change settings or bank details, mark paid, cancel or delete.
+-- All of it holds in the database, so it doesn't depend on which buttons a page shows.
+-- Logins are listed here by hand; nobody can add themselves:
+--   insert into public.invoice_users select id, 'admin' from auth.users where email = 'horeb@invoices.local';
+create table public.invoice_users (
+  user_id uuid primary key references auth.users (id) on delete cascade,
+  role    text not null default 'staff' check (role in ('admin', 'staff'))
+);
+alter table public.invoice_users enable row level security; -- and no policies: the browser can't read or write it
+revoke all on public.invoice_users from anon, authenticated;
+grant select on public.invoice_users to service_role;
 
-create or replace function public.is_invoice_admin()
-returns boolean
+-- 'admin', 'staff', or null for a login that isn't for the invoice app.
+create or replace function public.invoice_role()
+returns text
 language sql stable security definer
 set search_path = ''
-as $$
-  select public.is_staff() and exists (select 1 from public.invoice_admins a where a.user_id = auth.uid())
-$$;
-revoke execute on function public.is_invoice_admin() from anon, public;
-grant execute on function public.is_invoice_admin() to authenticated;
+as $$ select u.role from public.invoice_users u where u.user_id = auth.uid() $$;
+revoke execute on function public.invoice_role() from anon, public;
+grant execute on function public.invoice_role() to authenticated;
 
 -- The invoice app's settings: one row shared by every login (business, logo, bank details, fee).
 create table public.invoice_settings (
@@ -127,15 +132,17 @@ create table public.invoice_settings (
 );
 create trigger invoice_settings_touch before update on public.invoice_settings for each row execute function public.touch_updated_at();
 alter table public.invoice_settings enable row level security;
-create policy "staff read" on public.invoice_settings for select to authenticated using ((select public.is_staff()));
-create policy "admin insert" on public.invoice_settings for insert to authenticated with check ((select public.is_invoice_admin()));
-create policy "admin update" on public.invoice_settings for update to authenticated using ((select public.is_invoice_admin())) with check ((select public.is_invoice_admin()));
+create policy "invoice app read" on public.invoice_settings for select to authenticated using ((select public.invoice_role()) is not null);
+create policy "admin insert" on public.invoice_settings for insert to authenticated with check ((select public.invoice_role()) = 'admin');
+create policy "admin update" on public.invoice_settings for update to authenticated using ((select public.invoice_role()) = 'admin') with check ((select public.invoice_role()) = 'admin');
 revoke all on public.invoice_settings from anon, authenticated;
 grant select, insert, update on public.invoice_settings to authenticated;
 grant select on public.invoice_settings to service_role;
 
-drop policy "staff update" on public.payment_methods;
-create policy "admin update" on public.payment_methods for update to authenticated using ((select public.is_invoice_admin())) with check ((select public.is_invoice_admin()));
+alter policy "staff update" on public.payment_methods using ((select public.invoice_role()) = 'admin') with check ((select public.invoice_role()) = 'admin');
+
+alter policy "staff read" on public.payment_methods using ((select public.invoice_role()) is not null);
+alter policy "staff read" on public.invoice_payments using ((select public.invoice_role()) is not null);
 
 -- `billing` marks invoices made in the invoice app. The quote site's own proforma invoices keep working as before.
 alter table public.invoices add column billing boolean not null default false;
@@ -145,7 +152,7 @@ language plpgsql security definer
 set search_path = ''
 as $$
 declare
-  free boolean := auth.uid() is null or public.is_invoice_admin(); -- no login at all: the SQL editor
+  free boolean := auth.uid() is null or coalesce(public.invoice_role() = 'admin', false); -- no login at all: the SQL editor
   s jsonb;
 begin
   if tg_op = 'DELETE' then
@@ -180,3 +187,6 @@ $$;
 revoke execute on function public.guard_invoice() from anon, authenticated, public;
 create trigger invoices_guard before insert or update or delete on public.invoices for each row execute function public.guard_invoice();
 revoke truncate on public.invoices from authenticated;
+alter policy "staff full access" on public.invoices
+  using (case when billing then (select public.invoice_role()) is not null else (select public.is_staff()) end)
+  with check (case when billing then (select public.invoice_role()) is not null else (select public.is_staff()) end);

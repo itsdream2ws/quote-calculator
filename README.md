@@ -96,7 +96,7 @@ You can also look at the data in Supabase: **Table Editor** shows `quotes`, `inv
 
 ## Invoice app
 
-- **Two logins.** The admin login does everything. Any other login can make, correct, view and email invoices, but can't open Settings, change bank details or fees, mark invoices paid, cancel or delete them. The database enforces this. Admins are listed in the `invoice_admins` table.
+- **Its own logins.** The invoice app is separate from the quote site. Its logins can't open quotes, prices or suppliers, and quote site logins can't open the invoice app. The admin login does everything here. The staff login can make, correct, view and email invoices, but can't open Settings, change bank details or fees, mark invoices paid, cancel or delete them. The database enforces all of this. Logins are listed in the `invoice_users` table.
 - **New invoice:** client, items, discount, save. The client sees the prices you type.
 - **Share** the payment link, send it on WhatsApp, or download a PDF or PNG. The client presses Pay and picks UPI, card, net banking or wallet in Razorpay's window.
 - **Email invoice** writes the email and makes the PDF. On a phone it opens the share sheet with the PDF attached; on a laptop it downloads the PDF and opens a new email. You press send in your own mail app, so it goes from whichever mailbox you choose there.
