@@ -2,9 +2,9 @@
 // Data lives in Supabase (tables invoices, invoice_settings, invoice_payments).
 // Two kinds of login: the admin does everything; staff make and email invoices. Hiding buttons here is only
 // for tidiness: the database refuses the rest (supabase/invoice-payments.sql).
-import { toPaise, costRate, priceWithFee, received } from '../supabase/functions/invoice-pay/fees.js?v=14';
-import { callServer, esc, money, fmtDate, isLogo, EMAIL_URL, clean, cleanAll } from './shared.js?v=14';
-import { makeInvoice, loadPdf, deliver, download, canShare } from './document.js?v=14';
+import { toPaise, costRate, priceWithFee, received } from '../supabase/functions/invoice-pay/fees.js?v=15';
+import { callServer, esc, money, fmtDate, isLogo, EMAIL_URL, clean, cleanAll } from './shared.js?v=15';
+import { makeInvoice, loadPdf, deliver, download, canShare } from './document.js?v=15';
 
 const $ = (id) => document.getElementById(id);
 const cfg = window.QC_CONFIG;
@@ -209,7 +209,7 @@ function renderList() {
   const rows = invoices.filter((v) => (!q || (v.client_name + ' ' + v.invoice_number).toLowerCase().includes(q)) && (!st || statusOf(v) === st))
     .sort((a, b) => (b.invoice_date + b.created_at).localeCompare(a.invoice_date + a.created_at));
   $('list').innerHTML = rows.map((v) => { const s = statusOf(v);
-    return '<li><button data-id="' + esc(v.id) + '"><span class="who"><b>' + esc(v.client_name) + '</b><small>' + esc(v.invoice_number) + ', ' + esc(fmtDate(v.invoice_date)) + '</small></span>' +
+    return '<li><button data-id="' + esc(v.id) + '"><span class="who"><b>' + esc(v.client_name) + '</b><small>' + esc(v.invoice_number) + ', ' + esc(fmtDate(v.invoice_date)) + '</small>' + mailMark(v) + '</span>' +
       '<span class="amt">' + money(toPaise(v.total), v.data.currency) + '<small><i class="tag ' + s.toLowerCase() + '">' + s + '</i></small></span></button></li>'; }).join('') ||
     '<li class="muted empty">' + (invoices.length ? 'No invoices match.' : 'No invoices yet. The ones you save appear here.') + '</li>';
 }
@@ -280,6 +280,12 @@ const when = (iso) => new Date(iso).toLocaleString('en-GB', { day: '2-digit', mo
 const emailedLine = (v) => { const m = lastEmail(v.id);
   return !m ? '' : m.status === 'sent' ? '<p class="muted small">Emailed to ' + esc(m.to_email) + ' on ' + esc(when(m.sent_at || m.created_at)) + '.</p>'
     : '<p class="note warn">An email to ' + esc(m.to_email) + ' on ' + esc(when(m.created_at)) + ' may not have gone. Check the Sent folder.</p>'; };
+// The same news in one line for the History list, so nobody emails a client twice.
+const mailMark = (v) => { const m = lastEmail(v.id);
+  return !m ? (statusOf(v) === 'Cancelled' ? '' : '<small class="mark">Not emailed yet</small>') : m.status === 'sent' ? '<small class="mark sent">✓ Emailed ' + esc(when(m.sent_at || m.created_at)) + '</small>'
+    : '<small class="mark unsure">Email may not have gone, check the Sent folder</small>'; };
+const againText = (m) => (m.unsure ? 'An email to ' + m.to + ' may already have gone on ' : 'This invoice was already emailed to ' + m.to + ' on ') + when(m.at) + '. Send it again?';
+const sendLabel = (v) => lastEmail(v.id) ? 'Send again' : 'Send invoice';
 const linkPart = (v) => 'You can pay securely by card here:\n' + payUrl(v);
 // Until the payment link is switched on in Settings, bank transfer is the only way to pay.
 const noWayToPay = (v, link) => statusOf(v) === 'Unpaid' && !link && !bankReady(profile) && !v.data.payment;
@@ -320,7 +326,7 @@ async function prepareMail() {
   try {
     const file = await makePdf(m.v, 'pdf', link);
     if (mail !== m || m.link !== link || !own.isConnected) return; // closed or changed meanwhile
-    m.file = file; own.disabled = noWayToPay(m.v, link); if (b) { b.disabled = own.disabled; b.textContent = 'Send invoice'; }
+    m.file = file; own.disabled = noWayToPay(m.v, link); if (b) { b.disabled = own.disabled; b.textContent = sendLabel(m.v); }
   } catch (err) { if (mail === m) say('dMsg', explain(err), 'err'); }
 }
 const toBase64 = (file) => new Promise((done, no) => { const f = new FileReader(); f.onload = () => done(f.result.split(',')[1]); f.onerror = () => no(new Error('The PDF could not be read.')); f.readAsDataURL(file); });
@@ -334,7 +340,8 @@ async function postMail(again) {
   try {
     // The same id on every try, so a retry after a lost connection can't send the invoice twice.
     const r = await run('send', { sendId: m.id, invoiceId: m.v.id, updatedAt: m.v.updated_at, to, subject: $('mSubject').value, text: $('mBody').value, pdf: await toBase64(m.file), again }, EMAIL_URL);
-    emails = await fetchAll('invoice_emails', 'id').catch(() => emails);
+    emails = await fetchAll('invoice_emails', 'id').catch(() => [...emails, { invoice_id: m.v.id, to_email: r.to, status: 'sent', sent_at: r.at, created_at: r.at }]);
+    renderList();
     toast('Sent to ' + r.to);
     if (here()) { openDetail(m.v.id); say('dMsg', 'Sent to ' + r.to + '.' + (r.copied === false ? ' A copy could not be saved in the Sent folder.' : ''), 'good'); }
     return;
@@ -345,16 +352,18 @@ async function postMail(again) {
     else toast(m.v.invoice_number + ': ' + explain(err));
   } finally {
     m.busy = false;
-    if (here()) { all.forEach((x) => { x.disabled = false; }); b.textContent = 'Send invoice'; }
+    if (here()) { all.forEach((x) => { x.disabled = false; }); b.textContent = sendLabel(m.v); }
   }
   if (ask && here()) {
     say('dMsg', '');
-    if (confirm((ask.unsure ? 'An email to ' + ask.to + ' may already have gone on ' : 'This invoice was already emailed to ' + ask.to + ' on ') + when(ask.at) + '. Send it again?')) return postMail(true);
+    if (confirm(againText(ask))) return postMail(true);
   }
 }
 async function sendMail() {
   const to = $('mTo').value.trim(), subject = $('mSubject').value.trim(), text = $('mBody').value;
   if (!/^[^\s@,?&]+@[^\s@,?&]+\.[^\s@,?&]+$/.test(to)) { say('dMsg', 'Enter the client\'s email address.', 'err'); return $('mTo').focus(); }
+  const before = lastEmail(mail.v.id);
+  if (before && !confirm(againText({ to: before.to_email, at: before.sent_at || before.created_at, unsure: before.status === 'unknown' }))) return;
   if (canShare(mail.file)) {
     navigator.clipboard && navigator.clipboard.writeText(to).catch(() => {}); // a share sheet can't fill in "To"
     if (await deliver(mail.file, { title: subject, text })) say('dMsg', 'Choose your email app, then paste ' + to + ' into To. The address is copied.', 'good');
