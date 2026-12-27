@@ -112,7 +112,8 @@ function validate(d) {
   if (!d.client.trim()) bad($('fClient'), 'Enter the client\'s name.');
   const phone = d.phone.replace(/[\s()-]/g, '');
   if (phone && !/^\+\d{8,13}$/.test(phone)) bad($('fPhone'), 'Start the phone number with the country code, like +91 98765 43210.');
-  if (d.email.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(d.email.trim())) bad($('fEmail'), 'Check the email address.');
+  if (!d.email.trim()) bad($('fEmail'), 'Enter the client\'s email.');
+  else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(d.email.trim())) bad($('fEmail'), 'Check the email address.');
   if (!/^\d{4}-\d{2}-\d{2}$/.test(d.date)) bad($('fDate'), 'Choose the invoice date.');
   if (d.due && d.due < d.date) bad($('fDue'), 'The due date is before the invoice date.');
   d.items.forEach((l, i) => {
@@ -461,13 +462,29 @@ function show(view) {
 }
 document.querySelector('.tabs').addEventListener('click', (e) => { const b = e.target.closest('[data-view]'); if (b) show(b.dataset.view); });
 
+// What Settings starts with. Only fills in what was never saved, so a change or a removed logo stays as it is.
+const DEFAULTS = { companyName: 'Horeb Tours',
+  companyDetails: 'Narikkal, Kazhakoottam – Kilimanoor Rd\nKattaikonam, Thiruvananthapuram\nKerala 695584, India' };
+async function withDefaults(saved) {
+  const p = { ...DEFAULTS, ...saved };
+  if (p.logo == null) {
+    try {
+      const r = await fetch('logo.png'); if (!r.ok) throw new Error('No logo file');
+      const b = await r.blob();
+      p.logo = await new Promise((done, no) => { const f = new FileReader(); f.onload = () => done(f.result); f.onerror = no; f.readAsDataURL(b); });
+    } catch (e) { delete p.logo; } // tried again next time
+  }
+  // Saved once by the admin, so staff and the payment page use the same details.
+  if (admin && Object.keys(p).some((k) => !(k in saved))) ok(await sb.from('invoice_settings').upsert({ id: 1, data: p }, { onConflict: 'id' }));
+  return p;
+}
 async function start(u) {
   user = u;
   const [p, role] = await Promise.all([sb.from('invoice_settings').select('data').eq('id', 1).maybeSingle().then(ok), sb.rpc('invoice_role').then(ok), reload()]);
   if (!role) { await sb.auth.signOut({ scope: 'local' }); throw new Error('This login isn\'t for the invoice app.'); }
   admin = role === 'admin';
   document.querySelectorAll('.admin').forEach((e) => { e.hidden = !admin; }); $('staffOut').hidden = admin;
-  profile = (p && p.data) || {};
+  profile = await withDefaults((p && p.data) || {});
   server = await run('status', {}).catch(() => null);
   try { draft = JSON.parse(localStorage.getItem(DRAFT)); } catch (e) { draft = null; }
   if (!draft || !Array.isArray(draft.items) || !draft.items.length || typeof draft.cover !== 'boolean') draft = blank();
