@@ -66,8 +66,8 @@
         <aside>
           <div class="card totals">
             <dl id="sums"></dl>
-            <label class="check admin"><input id="fCover" type="checkbox">Build Razorpay's fee into the prices</label>
-            <p class="muted small admin" id="coverText"></p>
+            <label class="check admin rzp"><input id="fCover" type="checkbox">Build Razorpay's fee into the prices</label>
+            <p class="muted small admin rzp" id="coverText"></p>
             <button class="btn primary wide" id="saveBtn">Save invoice</button>
             <p class="msg" id="saveMsg" role="alert"></p>
           </div>
@@ -76,7 +76,7 @@
     </section>
 
     <section id="view-history" class="view hidden">
-      <div class="head"><h1>History</h1><button class="btn" id="refreshBtn">Check payments</button></div>
+      <div class="head"><h1>History</h1><button class="btn" id="refreshBtn">Refresh</button></div>
       <div class="filters">
         <input id="hSearch" type="search" placeholder="Search client or invoice number" aria-label="Search client or invoice number">
         <select id="hStatus" aria-label="Status"><option value="">All</option><option>Unpaid</option><option>Paid</option><option>Cancelled</option></select>
@@ -109,13 +109,13 @@
         <label>SWIFT/BIC (from abroad)<input id="sSwift" autocomplete="off" autocapitalize="characters" spellcheck="false"></label></div>
         <button class="btn primary" id="bankSave">Save bank details</button><p class="msg" id="bankMsg" role="status"></p>
       </div>
-      <div class="card">
+      <div class="card rzp">
         <h2>Razorpay payment link</h2>
         <label class="check"><input id="sPayLink" type="checkbox">Put the payment link on invoices</label>
         <p class="muted small">Leave this off until Razorpay approves international cards. Until then invoices only ask for a bank transfer. The link is never added in test mode.</p>
         <p class="msg" id="linkMsg" role="status"></p>
       </div>
-      <div class="card">
+      <div class="card rzp">
         <h2>Razorpay fee</h2>
         <p id="rzpStatus" class="note"></p>
         <p class="muted">Invoices show your own prices, and Razorpay adds its fee at checkout once Customer Fee Bearer is on. This percentage is only used on invoices where you tick "Build Razorpay's fee into the prices".</p>

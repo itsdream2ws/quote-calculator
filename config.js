@@ -10,5 +10,8 @@ window.QC_CONFIG = {
   // Supabase with emails ending in this domain (see README).
   agentEmailDomain: 'agents.local',
   // The page clients pay on. Empty: invoice/pay.html next to the invoice app.
-  payPageUrl: ''
+  payPageUrl: '',
+  // true shows the Razorpay parts of the invoice app: payment link, fee, card payments.
+  // Off for now: clients pay by bank transfer only.
+  cardPayments: false
 };
