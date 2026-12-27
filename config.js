@@ -8,5 +8,7 @@ window.QC_CONFIG = {
   // People log in with an agent code (e.g. AG01) and a password. Behind the scenes the
   // code is the first part of their login email: AG01 -> ag01@agents.local. Add agents in
   // Supabase with emails ending in this domain (see README).
-  agentEmailDomain: 'agents.local'
+  agentEmailDomain: 'agents.local',
+  // The page clients pay on. Empty: invoice/pay.html next to the invoice app.
+  payPageUrl: ''
 };

@@ -8,6 +8,8 @@ Everything is saved online in Supabase, so every agent in the company sees the s
 
 **Mac app (Python, works offline):** the [`python_app`](python_app/) folder has a simpler first version of the app, written only in Python (4 code files). It runs on your own Mac without internet and syncs with the same database. See [python_app/GUIDE.md](python_app/GUIDE.md) to set it up and change it.
 
+**Invoice app (rupees, with Razorpay):** https://itsdream2ws.github.io/quote-calculator/invoice/ makes invoices, takes payment online and keeps the history. It works on Android, iPhone and laptops, and can be added to the home screen. See "Invoice app" below.
+
 ---
 
 ## Part 1: One-time setup (do this once)
@@ -92,6 +94,47 @@ You can also look at the data in Supabase: **Table Editor** shows `quotes`, `inv
 
 ---
 
+## Invoice app
+
+- **Its own logins.** The invoice app is separate from the quote site. Its logins can't open quotes, prices or suppliers, and quote site logins can't open the invoice app. The admin login does everything here. The staff login can make, correct, view and email invoices, but can't open Settings, change bank details or fees, mark invoices paid, cancel or delete them. The database enforces all of this. Logins are listed in the `invoice_users` table.
+- **New invoice:** client, items, discount, save. The client sees the prices you type.
+- **Share** the payment link, send it on WhatsApp, or download a PDF or PNG. The client presses Pay and picks UPI, card, net banking or wallet in Razorpay's window.
+- **Email invoice** writes the email and makes the PDF. On a phone it opens the share sheet with the PDF attached; on a laptop it downloads the PDF and opens a new email. You press send in your own mail app, so it goes from whichever mailbox you choose there.
+- **How clients pay:** invoices ask for a SWIFT bank transfer only. Tick "Put the payment link on invoices" in Settings to add card payment once Razorpay approves it. The link is never sent in test mode.
+- **Bank transfer details** are typed in Settings, stored behind the login, and shown on unpaid invoices only. Never put them in this repository.
+- **Mark as paid** is for bank transfers, once the money is in the account. It stops the card link, and **Undo paid** reverses it. A client's transfer confirmation alone is not proof of payment.
+- **History** lists every saved invoice as Unpaid, Paid or Cancelled. Invoices are never deleted, and a paid invoice can't be changed.
+- **GST** is only charged once a GSTIN is saved in Settings.
+
+### The payment fee
+Invoices show the prices as typed. Razorpay's **Customer Fee Bearer** (switched on by Razorpay Support for the whole account) adds its fee at checkout, so someone paying by bank transfer pays only the invoice amount. Until it is on, the fee comes out of the payment. The app marks an invoice paid from the payment's status, so a fee on top of the invoice amount doesn't matter.
+
+An invoice can instead have the fee built in: tick "Build Razorpay's fee into the prices" and each price is raised to `price / (1 - fee x 1.18)`, rounded up to a whole rupee. Don't do both, or the client pays the fee twice.
+
+The rates for each way of paying (`payment_methods`, and `quote()` in `fees.js`) are kept but not used. They are for Razorpay's Dynamic Convenience Fees, if Razorpay turns that on. A separate fee may not be added for UPI or debit cards in India (Finance Ministry UPI MDR FAQ, September 2026, question 34; RBI circular RBI/2017-18/105, paragraph 6), and the database refuses it.
+
+### Where clients pay
+Razorpay refuses live payments from a website that isn't registered on the account. Test payments aren't expected to be affected. The payment page can sit on a registered website: add a page there containing only this, then put that page's address in `payPageUrl` in `config.js`.
+
+```html
+<div id="horeb-pay"></div>
+<script src="https://itsdream2ws.github.io/quote-calculator/config.js"></script>
+<script type="module" src="https://itsdream2ws.github.io/quote-calculator/invoice/pay.js"></script>
+```
+
+### Connecting Razorpay
+Add these under Supabase > **Edge Functions** > **Secrets**. Never put them in this repository or in a chat.
+
+| Name | Where it comes from |
+|---|---|
+| `RAZORPAY_KEY_ID` | Razorpay Dashboard > Account & Settings > Websites & API keys |
+| `RAZORPAY_KEY_SECRET` | Shown once, when the key is generated |
+| `RAZORPAY_WEBHOOK_SECRET` | A long password you make up and also type into the Razorpay webhook |
+
+Webhook address: `https://lhbxixvazowgiquiexzt.supabase.co/functions/v1/invoice-pay`, event `order.paid`. Use test keys (`rzp_test_`) first; the app shows "test mode" until live keys are added.
+
+---
+
 ## For developers
 
 Plain HTML, CSS and JavaScript with no build step and no server.
@@ -103,6 +146,9 @@ Plain HTML, CSS and JavaScript with no build step and no server.
 | `invoice.js` | Proforma invoice page (letterhead, lines, totals, saved invoices, PDF/PNG) |
 | `mobile.js` | Labels table cells so lists show as cards on phones |
 | `cloud.js` | Login screen and all reading and writing to Supabase |
+| `invoice/` | Invoice app (`index.html`, `app.js`, `document.js`) and the client's payment page (`pay.html`, `pay.js`) |
+| `supabase/functions/invoice-pay/` | Payment server: `fees.js` (fee sums, also used by the pages), `handler.js` (rules), `index.ts` (Supabase and Razorpay) |
+| `supabase/invoice-payments.sql` | Tables for payments and fees. Run after `schema.sql` (already applied) |
 | `config.js` | Supabase project URL, publishable key and the agent email domain |
 | `supabase/schema.sql` | Tables, row level security and the `supplier_lines` view (already applied to the live project) |
 | `build.py` | Makes the two single-file pages |
@@ -111,6 +157,6 @@ Plain HTML, CSS and JavaScript with no build step and no server.
 - Hosting: GitHub Pages serves the repository root from `main` (`.nojekyll` turns off Jekyll processing). Login is email + password only, with no email links or redirects, so Supabase's Site URL setting doesn't matter.
 - Run locally: open `index.html` directly, or serve the folder with any static server.
 - Single files: `python3 build.py . dist` writes `dist/Quote Calculator.html` and `dist/Supplier Report.html` with everything inlined.
-- Tests: `node tests/test-report.js`.
-- The publishable key in `config.js` is meant to be public. Security comes from row level security: every table only allows signed-in, non-anonymous users, and logged-out visitors have no table access at all. Public sign-ups must stay switched off in Supabase.
+- Tests: `node tests/test-report.js` and `node tests/test-invoice-pay.mjs`.
+- The publishable key in `config.js` is meant to be public. Security comes from row level security: every table only allows signed-in users whose login ends in `@agents.local`, and logged-out visitors have no table access at all. Public sign-ups must stay switched off in Supabase.
 - Data shapes: see `DATA_FORMAT.md`.

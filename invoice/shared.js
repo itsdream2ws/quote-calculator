@@ -1,0 +1,24 @@
+// Small helpers used by both the app and the payment page.
+const cfg = window.QC_CONFIG;
+export const FN_URL = cfg.supabaseUrl + '/functions/v1/invoice-pay';
+
+export const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+export const br = (s) => esc(s).replace(/\n/g, '<br>');
+// 1234567.5 -> "12,34,567.50" for rupees; other currencies use the usual grouping.
+export function money(paise, currency = 'INR') {
+  const n = (paise / 100).toLocaleString(currency === 'INR' ? 'en-IN' : 'en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  return currency === 'INR' ? '₹' + n : currency + ' ' + n;
+}
+export const fmtDate = (iso) => iso ? new Date(iso.length === 10 ? iso + 'T00:00:00' : iso).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }) : '';
+export const isLogo = (s) => /^data:image\/(png|jpeg|webp|gif);base64,[a-z0-9+/=]+$/i.test(s || '');
+
+export async function callServer(action, args, accessToken) {
+  let r;
+  try {
+    r = await fetch(FN_URL, { method: 'POST', body: JSON.stringify({ action, ...args }),
+      headers: { 'Content-Type': 'application/json', apikey: cfg.supabaseKey, ...(accessToken ? { Authorization: 'Bearer ' + accessToken } : {}) } });
+  } catch (e) { throw new Error('No connection. Check the internet and try again.'); }
+  const out = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(out.error || 'Something went wrong. Please try again.');
+  return out;
+}
