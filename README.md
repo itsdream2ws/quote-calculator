@@ -1,6 +1,6 @@
 # Quote Calculator
 
-**Open the app:** https://itsdream2ws.github.io/quote-calculator/
+**Open the app:** https://app.horebtours.com/
 
 A web app for making travel quotes (SGD): a price list of tickets and transport, a day-by-day quote page laid out like the spreadsheet, PDF/PNG download, saved quotes, and a supplier report by travel date to check supplier invoices.
 
@@ -8,7 +8,7 @@ Everything is saved online in Supabase, so every agent in the company sees the s
 
 **Mac app (Python, works offline):** the [`python_app`](python_app/) folder has a simpler first version of the app, written only in Python (4 code files). It runs on your own Mac without internet and syncs with the same database. See [python_app/GUIDE.md](python_app/GUIDE.md) to set it up and change it.
 
-**Invoice app (rupees, with Razorpay):** https://itsdream2ws.github.io/quote-calculator/invoice/ makes invoices, takes payment online and keeps the history. It works on Android, iPhone and laptops, and can be added to the home screen. See "Invoice app" below.
+**Invoice app (rupees, with Razorpay):** https://app.horebtours.com/invoice/ makes invoices, takes payment online and keeps the history. It works on Android, iPhone and laptops, and can be added to the home screen. See "Invoice app" below.
 
 ---
 
@@ -31,7 +31,7 @@ Follow "Add an agent" below to create your own login, for example `AG01`.
 3. In the left menu, under "Code and automation", click **Pages**.
 4. Under "Build and deployment", set **Source** to **Deploy from a branch**.
 5. Under **Branch**, pick **main**, leave the folder as **/ (root)**, and click **Save**.
-6. Wait a minute or two, then refresh the page. The address of the site shows at the top: https://itsdream2ws.github.io/quote-calculator/
+6. Wait a minute or two, then refresh the page. The address of the site shows at the top: https://app.horebtours.com/
 
 Every change merged into `main` updates the website by itself within a few minutes.
 
@@ -39,7 +39,7 @@ Every change merged into `main` updates the website by itself within a few minut
 
 ## Part 2: Opening the app
 
-The app is a website: **https://itsdream2ws.github.io/quote-calculator/**
+The app is a website: **https://app.horebtours.com/**
 
 1. Open that address in Chrome, Edge, Safari or Firefox, on a computer or phone. Bookmark it.
 2. Type your agent code and password, then click **Log in**. The browser remembers you until you click **Log out**.
@@ -123,8 +123,8 @@ Razorpay refuses live payments from a website that isn't registered on the accou
 
 ```html
 <div id="horeb-pay"></div>
-<script src="https://itsdream2ws.github.io/quote-calculator/config.js"></script>
-<script type="module" src="https://itsdream2ws.github.io/quote-calculator/invoice/pay.js"></script>
+<script src="https://app.horebtours.com/config.js"></script>
+<script type="module" src="https://app.horebtours.com/invoice/pay.js"></script>
 ```
 
 ### Connecting Razorpay
