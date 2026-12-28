@@ -23,9 +23,11 @@ export const cleanAll = (v) => JSON.parse(JSON.stringify(v, (k, x) => typeof x =
 
 export async function callServer(action, args, accessToken, url = FN_URL) {
   let r;
+  // Without a login (the payment page) it is sent as plain text with no extra headers: the browser then skips its
+  // permission request first, which could cost seconds when the function has to start up.
   try {
     r = await fetch(url, { method: 'POST', body: JSON.stringify({ action, ...args }),
-      headers: { 'Content-Type': 'application/json', apikey: cfg.supabaseKey, ...(accessToken ? { Authorization: 'Bearer ' + accessToken } : {}) } });
+      headers: accessToken ? { 'Content-Type': 'application/json', apikey: cfg.supabaseKey, Authorization: 'Bearer ' + accessToken } : { 'Content-Type': 'text/plain' } });
   } catch (e) { throw Object.assign(new Error('No connection. Check the internet and try again.'), { offline: true }); }
   const out = await r.json().catch(() => ({}));
   if (!r.ok) throw Object.assign(new Error(out.error || 'Something went wrong. Please try again.'), out);
