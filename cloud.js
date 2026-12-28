@@ -1,4 +1,4 @@
-/* Cloud storage and login (Supabase), shared by index.html and report.html.
+/* Cloud storage and login (Supabase), shared by quotes.html and report.html.
  * Needs vendor/supabase.min.js and config.js loaded first.
  *
  * Tables (see supabase/schema.sql):
