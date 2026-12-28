@@ -27,7 +27,13 @@ export function createHandler({ db, rzp, isStaff, webhookSecret, now = () => Dat
         if (!pay && held.amount !== p.total_paise) pay = await capture(p.total_paise); // with the client's fee left out
       }
     }
-    if (!pay) return p;
+    if (!pay) {
+      // For the function's log, so a payment that keeps failing can be explained. Nothing about the client is included.
+      const why = tries.map((x) => ({ id: x.id, status: x.status, method: x.method, international: x.international, amount: x.amount, fee: x.fee, tax: x.tax, fee_bearer: x.fee_bearer,
+        error: [x.error_code, x.error_reason, x.error_step, x.error_source, x.error_description].filter(Boolean).join(' | ') }));
+      log('not paid ' + p.order_id + ' for ' + p.total_paise + ', tries: ' + JSON.stringify(why));
+      return p;
+    }
     pay = await rzp.get('/payments/' + pay.id); // the full record, with the card details and Razorpay's fee
     const card = pay.card || {};
     // With Razorpay's Customer Fee Bearer the client pays the invoice plus the fee, so what they paid can be

@@ -75,9 +75,22 @@ async function confirmPaid() {
   confirming = false;
   render('', true); // shows Paid once it is
 }
+// A request that gets no answer is asked again after 8 seconds, so one lost connection doesn't leave the page waiting.
+// Only looking up the invoice is repeated like this, never starting a payment.
+async function look() {
+  for (let left = 3; ; left--) {
+    let timer;
+    const late = new Promise((done, fail) => { timer = setTimeout(() => fail(Object.assign(new Error('This is taking too long. Check the internet and try again.'), { late: true })), 8000); });
+    try { return await Promise.race([callServer('info', { token }), late]); }
+    catch (err) {
+      if (!(err.late || err.offline) || left === 1) throw err;
+      const p = box.querySelector('p.center'); if (p) p.textContent = 'Still loading your invoice…';
+    } finally { clearTimeout(timer); }
+  }
+}
 async function load() {
   try {
-    data = await callServer('info', { token });
+    data = await look();
     document.title = 'Invoice ' + data.invoice.number;
     render();
   } catch (err) {
