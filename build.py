@@ -11,7 +11,7 @@ def inline(html):
         return '<script>\n' + js + '\n</script>'
     html = re.sub(r'<script src="([^"]+)"></script>', rep, html)
     return html
-pages = {'index.html': 'Quote Calculator.html', 'report.html': 'Supplier Report.html'}
+pages = {'quotes.html': 'Quote Calculator.html', 'report.html': 'Supplier Report.html'}
 for s, d in pages.items():
     h = inline(read(s))
     for a, b in pages.items():

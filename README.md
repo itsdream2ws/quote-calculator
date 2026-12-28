@@ -1,6 +1,6 @@
 # Quote Calculator
 
-**Open the app:** https://app.horebtours.com/
+**Open the app:** https://app.horebtours.com/quotes.html
 
 A web app for making travel quotes (SGD): a price list of tickets and transport, a day-by-day quote page laid out like the spreadsheet, PDF/PNG download, saved quotes, and a supplier report by travel date to check supplier invoices.
 
@@ -31,7 +31,7 @@ Follow "Add an agent" below to create your own login, for example `AG01`.
 3. In the left menu, under "Code and automation", click **Pages**.
 4. Under "Build and deployment", set **Source** to **Deploy from a branch**.
 5. Under **Branch**, pick **main**, leave the folder as **/ (root)**, and click **Save**.
-6. Wait a minute or two, then refresh the page. The address of the site shows at the top: https://app.horebtours.com/
+6. Wait a minute or two, then refresh the page. The address of the site shows at the top: https://app.horebtours.com/quotes.html (`index.html` only opens the invoice app)
 
 Every change merged into `main` updates the website by itself within a few minutes.
 
@@ -39,7 +39,7 @@ Every change merged into `main` updates the website by itself within a few minut
 
 ## Part 2: Opening the app
 
-The app is a website: **https://app.horebtours.com/**
+The app is a website: **https://app.horebtours.com/quotes.html**
 
 1. Open that address in Chrome, Edge, Safari or Firefox, on a computer or phone. Bookmark it.
 2. Type your agent code and password, then click **Log in**. The browser remembers you until you click **Log out**.
@@ -146,7 +146,8 @@ Plain HTML, CSS and JavaScript with no build step and no server.
 
 | File | What it does |
 |---|---|
-| `index.html`, `app.js`, `styles.css` | The app |
+| `index.html` | Sends people who open the site to the invoice app |
+| `quotes.html`, `app.js`, `styles.css` | The quote calculator |
 | `report.html`, `supplier-report.js` | Supplier report (`supplier-report.js` is pure functions, tested by `tests/test-report.js`) |
 | `invoice.js` | Proforma invoice page (letterhead, lines, totals, saved invoices, PDF/PNG) |
 | `mobile.js` | Labels table cells so lists show as cards on phones |
@@ -160,7 +161,7 @@ Plain HTML, CSS and JavaScript with no build step and no server.
 | `vendor/` | jsPDF 2.5.1, html2canvas 1.4.1, supabase-js 2.119.0 (all MIT, licences alongside) |
 
 - Hosting: GitHub Pages serves the repository root from `main` (`.nojekyll` turns off Jekyll processing). Login is email + password only, with no email links or redirects, so Supabase's Site URL setting doesn't matter.
-- Run locally: open `index.html` directly, or serve the folder with any static server.
+- Run locally: open `quotes.html` directly, or serve the folder with any static server.
 - Single files: `python3 build.py . dist` writes `dist/Quote Calculator.html` and `dist/Supplier Report.html` with everything inlined.
 - Tests: `node tests/test-report.js` and `node tests/test-invoice-pay.mjs`.
 - The publishable key in `config.js` is meant to be public. Security comes from row level security: every table only allows signed-in users whose login ends in `@agents.local`, and logged-out visitors have no table access at all. Public sign-ups must stay switched off in Supabase.
