@@ -2,9 +2,9 @@
 // Data lives in Supabase (tables invoices, invoice_settings, invoice_payments).
 // Two kinds of login: the admin does everything; staff make and email invoices. Hiding buttons here is only
 // for tidiness: the database refuses the rest (supabase/invoice-payments.sql).
-import { toPaise, costRate, priceWithFee, received } from '../supabase/functions/invoice-pay/fees.js?v=21';
-import { callServer, esc, money, fmtDate, isLogo, EMAIL_URL, clean, cleanAll } from './shared.js?v=21';
-import { makeInvoice, loadPdf, deliver, download, canShare } from './document.js?v=21';
+import { toPaise, costRate, priceWithFee, received } from '../supabase/functions/invoice-pay/fees.js?v=22';
+import { callServer, esc, money, fmtDate, isLogo, EMAIL_URL, clean, cleanAll } from './shared.js?v=22';
+import { makeInvoice, loadPdf, deliver, download, canShare } from './document.js?v=22';
 
 const $ = (id) => document.getElementById(id);
 const cfg = window.QC_CONFIG;
@@ -699,9 +699,16 @@ $('feeSave').addEventListener('click', async () => {
   if ($('sFeeGst').value === '' || !(gst >= 0 && gst <= 50)) { say('feeMsg', 'GST must be between 0 and 50%.', 'err'); return $('sFeeGst').focus(); }
   if (await saveProfile({ feePercent: fee, feeGst: gst }, 'Saved. New invoices use this. Saved invoices keep their prices.', 'feeMsg')) renderForm();
 });
+// Show or hide a password being typed.
+const peek = (id, on) => {
+  const b = document.querySelector('[data-peek=' + id + ']');
+  $(id).type = on ? 'text' : 'password'; b.textContent = on ? 'Hide' : 'Show'; b.setAttribute('aria-label', on ? 'Hide password' : 'Show password');
+};
+for (const b of document.querySelectorAll('[data-peek]')) b.addEventListener('click', () => { peek(b.dataset.peek, $(b.dataset.peek).type === 'password'); $(b.dataset.peek).focus(); });
 $('pwSave').addEventListener('click', async () => {
-  if ($('newPw').value.length < 10) return say('pwMsg', 'Use at least 10 characters.', 'err');
-  try { ok(await sb.auth.updateUser({ password: $('newPw').value })); $('newPw').value = ''; say('pwMsg', 'Password changed.', 'good'); } catch (err) { say('pwMsg', explain(err), 'err'); }
+  const pw = $('newPw').value.trim();
+  if (pw.length < 10) return say('pwMsg', 'Use at least 10 characters.', 'err');
+  try { ok(await sb.auth.updateUser({ password: pw })); $('newPw').value = ''; peek('newPw', false); say('pwMsg', 'Password changed.', 'good'); } catch (err) { say('pwMsg', explain(err), 'err'); }
 });
 const logOut = async () => { user = null; forget(); await sb.auth.signOut({ scope: 'local' }); localStorage.removeItem(DRAFT); location.reload(); };
 $('logout').addEventListener('click', logOut);
@@ -799,12 +806,12 @@ async function start(u) {
 }
 $('login').addEventListener('submit', async (e) => {
   e.preventDefault();
-  const f = e.target, name = f.username.value.trim().toLowerCase(), b = f.querySelector('button');
-  if (!name || !f.password.value) return say('loginMsg', 'Enter the username and password.', 'err');
+  const f = e.target, name = f.username.value.trim().toLowerCase(), b = f.querySelector('button.primary'), pw = f.password.value.trim(); // a copied password can bring a space with it
+  if (!name || !pw) return say('loginMsg', 'Enter the username and password.', 'err');
   b.disabled = true; say('loginMsg', 'Logging in…');
   try {
-    const r = ok(await sb.auth.signInWithPassword({ email: name.includes('@') ? name : name + '@invoices.local', password: f.password.value }));
-    f.password.value = ''; await start(r.user); say('loginMsg', '');
+    const r = ok(await sb.auth.signInWithPassword({ email: name.includes('@') ? name : name + '@invoices.local', password: pw }));
+    f.password.value = ''; peek('loginPw', false); await start(r.user); say('loginMsg', '');
   } catch (err) { say('loginMsg', /invalid login/i.test(err.message) ? 'Wrong username or password.' : explain(err), 'err'); } finally { b.disabled = false; }
 });
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});

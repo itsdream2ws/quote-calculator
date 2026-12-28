@@ -87,3 +87,4 @@ dialog { width: min(560px, calc(100vw - 24px)); max-height: calc(100dvh - 24px);
 /* Invoices that are stuck */
 .attention { margin: 0 0 16px; padding: 4px 14px; border-radius: 12px; background: var(--warn-soft); } .attention[open] { padding-bottom: 14px; }
 .attention summary { padding: 9px 0; color: var(--warn); font-weight: 600; cursor: pointer; } .attention .list { margin-top: 4px; }
+.peek { display: flex; gap: 8px; margin: -7px 0 12px; } .peek input { flex: 1; margin: 0; } .peek .btn { flex: none; min-width: 72px; }

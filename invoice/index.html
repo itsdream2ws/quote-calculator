@@ -11,11 +11,11 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon-192.png">
 <link rel="apple-touch-icon" href="icon-180.png">
-<link rel="stylesheet" href="styles.css?v=21">
+<link rel="stylesheet" href="styles.css?v=22">
 <link rel="preconnect" href="https://lhbxixvazowgiquiexzt.supabase.co" crossorigin>
-<link rel="modulepreload" href="shared.js?v=21">
-<link rel="modulepreload" href="document.js?v=21">
-<link rel="modulepreload" href="../supabase/functions/invoice-pay/fees.js?v=21">
+<link rel="modulepreload" href="shared.js?v=22">
+<link rel="modulepreload" href="document.js?v=22">
+<link rel="modulepreload" href="../supabase/functions/invoice-pay/fees.js?v=22">
 </head>
 <body>
 <p id="splash" class="center muted" role="status">Opening…</p>
@@ -24,7 +24,8 @@
     <h1>Invoices</h1>
     <p class="muted">Log in with the username and password.</p>
     <label>Username<input name="username" autocomplete="username" autocapitalize="none" spellcheck="false" required></label>
-    <label>Password<input name="password" type="password" autocomplete="current-password" required></label>
+    <label for="loginPw">Password</label>
+    <div class="peek"><input id="loginPw" name="password" type="password" autocomplete="current-password" autocapitalize="none" autocorrect="off" spellcheck="false" required><button class="btn" type="button" data-peek="loginPw" aria-label="Show password">Show</button></div>
     <button class="btn primary wide">Log in</button>
     <p class="msg" id="loginMsg" role="alert"></p>
   </div>
@@ -137,7 +138,8 @@
       <div class="card">
         <h2>Login</h2>
         <p class="muted">Changing the password changes it for everyone who uses this login.</p>
-        <label class="half">New password<input id="newPw" type="password" autocomplete="new-password" minlength="10"></label>
+        <label for="newPw">New password</label>
+        <div class="peek half"><input id="newPw" type="password" autocomplete="new-password" autocapitalize="none" autocorrect="off" spellcheck="false" minlength="10"><button class="btn" type="button" data-peek="newPw" aria-label="Show password">Show</button></div>
         <button class="btn" id="pwSave">Change password</button> <button class="btn" id="logout">Log out</button><p class="msg" id="pwMsg" role="status"></p>
       </div>
     </section>
@@ -148,7 +150,7 @@
 <div id="update" role="status" hidden>A new version is ready. <button class="btn" id="updateBtn">Update now</button></div>
 <div id="toast" role="status"></div>
 <script src="../vendor/supabase.min.js" defer></script>
-<script src="../config.js?v=21" defer></script>
-<script type="module" src="app.js?v=21"></script>
+<script src="../config.js?v=22" defer></script>
+<script type="module" src="app.js?v=22"></script>
 </body>
 </html>
