@@ -11,11 +11,11 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon-192.png">
 <link rel="apple-touch-icon" href="icon-180.png">
-<link rel="stylesheet" href="styles.css?v=22">
+<link rel="stylesheet" href="styles.css?v=23">
 <link rel="preconnect" href="https://lhbxixvazowgiquiexzt.supabase.co" crossorigin>
-<link rel="modulepreload" href="shared.js?v=22">
-<link rel="modulepreload" href="document.js?v=22">
-<link rel="modulepreload" href="../supabase/functions/invoice-pay/fees.js?v=22">
+<link rel="modulepreload" href="shared.js?v=23">
+<link rel="modulepreload" href="document.js?v=23">
+<link rel="modulepreload" href="../supabase/functions/invoice-pay/fees.js?v=23">
 </head>
 <body>
 <p id="splash" class="center muted" role="status">Opening…</p>
@@ -53,7 +53,7 @@
             <label>Name<input id="fClient" autocomplete="off"></label>
             <div class="two">
               <label>Phone with country code (optional)<input id="fPhone" type="tel" inputmode="tel" placeholder="+91 98765 43210" autocomplete="off"></label>
-              <label>Email<input id="fEmail" type="email" inputmode="email" autocomplete="off" placeholder="client@example.com" required></label>
+              <label>Email (optional)<input id="fEmail" type="email" inputmode="email" autocomplete="off" placeholder="client@example.com"></label>
             </div>
             <label>Address (optional)<textarea id="fDetails" rows="2" placeholder="12 Sample Street, Kochi, Kerala 682001"></textarea></label>
             <div class="two"><label>Invoice date<input id="fDate" type="date"></label>
@@ -150,7 +150,7 @@
 <div id="update" role="status" hidden>A new version is ready. <button class="btn" id="updateBtn">Update now</button></div>
 <div id="toast" role="status"></div>
 <script src="../vendor/supabase.min.js" defer></script>
-<script src="../config.js?v=22" defer></script>
-<script type="module" src="app.js?v=22"></script>
+<script src="../config.js?v=23" defer></script>
+<script type="module" src="app.js?v=23"></script>
 </body>
 </html>
