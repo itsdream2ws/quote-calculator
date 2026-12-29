@@ -2,9 +2,9 @@
 // Data lives in Supabase (tables invoices, invoice_settings, invoice_payments).
 // Two kinds of login: the admin does everything; staff make and email invoices. Hiding buttons here is only
 // for tidiness: the database refuses the rest (supabase/invoice-payments.sql).
-import { toPaise, costRate, priceWithFee, received } from '../supabase/functions/invoice-pay/fees.js?v=22';
-import { callServer, esc, money, fmtDate, isLogo, EMAIL_URL, clean, cleanAll } from './shared.js?v=22';
-import { makeInvoice, loadPdf, deliver, download, canShare } from './document.js?v=22';
+import { toPaise, costRate, priceWithFee, received } from '../supabase/functions/invoice-pay/fees.js?v=23';
+import { callServer, esc, money, fmtDate, isLogo, EMAIL_URL, clean, cleanAll } from './shared.js?v=23';
+import { makeInvoice, loadPdf, deliver, download, canShare } from './document.js?v=23';
 
 const $ = (id) => document.getElementById(id);
 const cfg = window.QC_CONFIG;
@@ -120,8 +120,7 @@ function validate(d) {
   if (!d.client.trim()) bad($('fClient'), 'Enter the client\'s name.');
   const phone = d.phone.replace(/[\s()-]/g, '');
   if (phone && !/^\+\d{8,13}$/.test(phone)) bad($('fPhone'), 'Start the phone number with the country code, like +91 98765 43210.');
-  if (!d.email.trim()) bad($('fEmail'), 'Enter the client\'s email.');
-  else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(d.email.trim())) bad($('fEmail'), 'Check the email address.');
+  if (d.email.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(d.email.trim())) bad($('fEmail'), 'Check the email address.');
   if (!/^\d{4}-\d{2}-\d{2}$/.test(d.date)) bad($('fDate'), 'Choose the invoice date.');
   if (d.due && d.due < d.date) bad($('fDue'), 'The due date is before the invoice date.');
   d.items.forEach((l, i) => {
@@ -269,6 +268,7 @@ function openDetail(id) {
   const d = v.data, s = statusOf(v), inr = d.currency === 'INR', paid = paidOf(v), canPay = s === 'Unpaid' && inr;
   const phone = ((d.billTo && d.billTo.phone) || '').replace(/\D/g, '');
   const text = 'Dear guest, here is the payment link for invoice ' + v.invoice_number + ' (' + money(toPaise(v.total), d.currency) + '): ' + payUrl(v);
+  const mailable = !!paidTo(v); // no email address: the PDF is downloaded instead
   mail = null;
   dlg.innerHTML = '<div class="dhead"><h2 id="dTitle">' + esc(v.invoice_number) + '</h2><i class="tag ' + s.toLowerCase() + '">' + s + '</i><button class="x" data-act="close" aria-label="Close">×</button></div>' +
     '<p><b>' + esc(v.client_name) + '</b><br><span class="muted">' + esc(fmtDate(v.invoice_date)) + '</span></p>' +
@@ -283,11 +283,12 @@ function openDetail(id) {
     (canPay ? (server && !server.ready ? '<p class="note warn">Razorpay is not connected yet, so clients can\'t pay with the link. Everything else works.</p>' : '') +
       (server && server.testMode ? '<p class="muted small">Card payment is in test mode, so the invoice asks for a bank transfer.</p>' : '') +
       (noWayToPay(v, wantsLink()) ? '<p class="note warn">' + noWayText() + '</p>' : '') +
-      '<div class="acts"><button class="btn primary" data-act="mail">Email invoice</button>' + (linkWorks() ? '<button class="btn" data-act="share">Share payment link</button>' +
+      (mailable ? '' : '<p class="muted small">This invoice has no email address, so download the PDF. To send it by email, press Edit and add one.</p>') +
+      '<div class="acts">' + (mailable ? '<button class="btn primary" data-act="mail">Email invoice</button>' : '<button class="btn primary" data-act="pdf">Download PDF</button>') + (linkWorks() ? '<button class="btn" data-act="share">Share payment link</button>' +
       '<a class="btn" target="_blank" rel="noopener" href="https://wa.me/' + phone + '?text=' + encodeURIComponent(text) + '">Send on WhatsApp</a>' : '') +
       (CARDS ? '<a class="btn" target="_blank" rel="noopener" href="' + esc(payUrl(v)) + '">See what the client sees</a>' : '') + '</div>' : '') +
-    '<div class="acts"><button class="btn" data-act="pdf">PDF</button><button class="btn" data-act="png">Image (PNG)</button><button class="btn" data-act="copy">Copy as new</button>' +
-    (s === 'Unpaid' ? '<button class="btn" data-act="bankpaid">Mark as paid</button>' : v.bank_paid_at ? '<button class="btn" data-act="paidmail">' + (lastEmail(v.id, 'paid') ? 'Send payment email again' : 'Send payment email') + '</button>' + (admin ? '<button class="btn danger" data-act="bankundo">Undo paid</button>' : '') : '') +
+    '<div class="acts">' + (canPay && !mailable ? '' : '<button class="btn" data-act="pdf">PDF</button>') + '<button class="btn" data-act="png">Image (PNG)</button><button class="btn" data-act="copy">Copy as new</button>' +
+    (s === 'Unpaid' ? '<button class="btn" data-act="bankpaid">Mark as paid</button>' : v.bank_paid_at ? (mailable ? '<button class="btn" data-act="paidmail">' + (lastEmail(v.id, 'paid') ? 'Send payment email again' : 'Send payment email') + '</button>' : '') + (admin ? '<button class="btn danger" data-act="bankundo">Undo paid</button>' : '') : '') +
     (s === 'Unpaid' && inr ? '<button class="btn" data-act="edit">Edit</button>' : '') +
     (admin && s === 'Unpaid' ? '<button class="btn danger" data-act="void">Cancel invoice</button>' : '') + (lastEmail(v.id) && !lastEmail(v.id).bounced_at && !lastReply(v.id) ? '<button class="btn" data-act="write">Write to client</button>' : '') + '</div><p class="msg" id="dMsg" role="status"></p>';
   dlg.dataset.id = id; dlg.dataset.text = text;
@@ -467,7 +468,7 @@ async function sendMail() {
   say('dMsg', 'Attach ' + mail.file.name + ' from your Downloads, then press send. If no email opened, use Copy message and paste it into your webmail.', 'good');
 }
 // ---------- an invoice is paid ----------
-const paidTo = (v) => { const m = lastEmail(v.id); return m && !m.bounced_at ? m.to_email : v.data.billTo.email || ''; };
+const paidTo = (v) => { const m = lastEmail(v.id); return m && !m.bounced_at ? m.to_email : (v.data.billTo && v.data.billTo.email) || ''; };
 const paidBody = (v) => ['Dear guest,', 'We\'ve received your payment of ' + money(toPaise(v.total), v.data.currency) + ' for invoice ' + v.invoice_number + '. Thank you! Your paid invoice is attached.',
   'If you need anything, just reply to this email and we\'ll be happy to help.', 'Warm regards,\n' + v.data.company.name].join('\n\n');
 const paidFields = (v) => '<label>To<input id="mTo" type="email" inputmode="email" autocomplete="off" value="' + esc(paidTo(v)) + '"></label><label>Message<textarea id="mBody" rows="9">' + esc(paidBody(v)) + '</textarea></label>';
@@ -481,7 +482,7 @@ function openPaid(v) {
     '<p><b>' + esc(v.client_name) + '</b><br>' + money(toPaise(v.total), v.data.currency) + '</p>' +
     '<p class="note warn"><b>Check that the money is in the bank account first.</b> ' + (admin ? 'Every paid mark and undo is recorded.' : 'Only the admin can undo this.') + '</p>' +
     '<label>Type the amount you received<input id="pAmount" inputmode="decimal" autocomplete="off"></label>' +
-    '<label class="check"><input id="pEmail" type="checkbox"' + (paidTo(v) && !told ? ' checked' : '') + '' + (told ? '>Email the client again' : '>Email the client that you\'ve received it') + '</label>' + paidEmailLine(v) + '<div id="pMail">' + paidFields(v) + '<p class="muted small">An email can\'t be taken back once it\'s sent.</p></div>' +
+    '<label class="check"' + (paidTo(v) ? '' : ' hidden') + '><input id="pEmail" type="checkbox"' + (paidTo(v) && !told ? ' checked' : '') + '' + (told ? '>Email the client again' : '>Email the client that you\'ve received it') + '</label>' + paidEmailLine(v) + '<div id="pMail">' + paidFields(v) + '<p class="muted small">An email can\'t be taken back once it\'s sent.</p></div>' +
     '<div class="acts"><button class="btn primary" data-act="paidyes" disabled></button><button class="btn" data-act="back">Back</button></div><p class="msg" id="dMsg" role="status"></p>';
   dlg.scrollTop = 0;
   const b = dlg.querySelector('[data-act=paidyes]'), look = () => { $('pMail').hidden = !$('pEmail').checked; b.textContent = $('pEmail').checked ? 'Mark as paid and email' : 'Mark as paid'; b.disabled = !$('pAmount').value.trim(); };
