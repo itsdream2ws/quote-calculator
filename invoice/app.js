@@ -2,9 +2,9 @@
 // Data lives in Supabase (tables invoices, invoice_settings, invoice_payments).
 // Two kinds of login: the admin does everything; staff make and email invoices. Hiding buttons here is only
 // for tidiness: the database refuses the rest (supabase/invoice-payments.sql).
-import { toPaise, costRate, priceWithFee, received } from '../supabase/functions/invoice-pay/fees.js?v=23';
-import { callServer, esc, money, fmtDate, isLogo, EMAIL_URL, clean, cleanAll } from './shared.js?v=23';
-import { makeInvoice, loadPdf, deliver, download, canShare } from './document.js?v=23';
+import { toPaise, costRate, priceWithFee, received } from '../supabase/functions/invoice-pay/fees.js?v=24';
+import { callServer, esc, money, fmtDate, isLogo, EMAIL_URL, clean, cleanAll } from './shared.js?v=24';
+import { makeInvoice, loadPdf, deliver, download, canShare } from './document.js?v=24';
 
 const $ = (id) => document.getElementById(id);
 const cfg = window.QC_CONFIG;
@@ -137,11 +137,9 @@ function validate(d) {
   if (!errs.length && s.total >= 1e12) bad($('items').querySelector('[data-f="rate"]'), 'The total is too large.');
   return errs;
 }
-function nextNumber(date) {
-  const prefix = 'INV-' + date.replace(/-/g, '') + '-';
-  const max = invoices.reduce((m, v) => v.invoice_number.startsWith(prefix) ? Math.max(m, parseInt(v.invoice_number.slice(prefix.length), 10) || 0) : m, 0);
-  return prefix + String(max + 1).padStart(3, '0');
-}
+// INV-713, INV-714 and so on, whatever the date. Invoices from before 30 Dec 2026 have the date in their number and aren't counted.
+const FIRST_NUMBER = 713;
+const nextNumber = () => 'INV-' + invoices.reduce((next, v) => { const n = /^INV-(\d{1,7})$/.exec(v.invoice_number); return n ? Math.max(next, Number(n[1]) + 1) : next; }, FIRST_NUMBER);
 
 $('saveBtn').addEventListener('click', async () => {
   if (saving) return;
@@ -180,7 +178,7 @@ $('saveBtn').addEventListener('click', async () => {
       row = ok(await write(old.invoice_number));
     } else {
       for (let i = 0; ; i++) {
-        const r = await write(nextNumber(draft.date));
+        const r = await write(nextNumber());
         if (r.error && r.error.code === '23505' && i < 3) { invoices = await fetchAll('invoices', 'id'); continue; } // someone else took that number
         row = ok(r); break;
       }

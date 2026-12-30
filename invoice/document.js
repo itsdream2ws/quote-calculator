@@ -1,6 +1,6 @@
 // The invoice as a page: PDF or PNG.
-import { esc, br, money, fmtDate, isLogo } from './shared.js?v=23';
-import { toPaise } from '../supabase/functions/invoice-pay/fees.js?v=23';
+import { esc, br, money, fmtDate, isLogo } from './shared.js?v=24';
+import { toPaise } from '../supabase/functions/invoice-pay/fees.js?v=24';
 
 function html(v, { logo, payUrl, paid, bank }) {
   const d = v.data, m = (n) => money(toPaise(n), d.currency), block = (t, s) => s ? '<div class="d-block keep"><b>' + t + '</b><p>' + br(s) + '</p></div>' : '';
