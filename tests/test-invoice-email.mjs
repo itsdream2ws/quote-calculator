@@ -80,8 +80,10 @@ const subj = (s, from = 'guest@example.com', o) => Object.keys(found(M('From: ' 
 assert.deepStrictEqual(subj('Re: Invoice INV-20261228-001 from Horeb Tours'), [ID(1)]);
 assert.deepStrictEqual(subj('=?UTF-8?B?' + Buffer.from('ഉത്തരം: INV-20261228-002').toString('base64') + '?='), [ID(2)]);
 assert.deepStrictEqual(subj('INV-20261228-0012'), []); assert.deepStrictEqual(subj('XINV-20261228-001'), []); assert.deepStrictEqual(subj('hello'), []);
-const short = [E(1, { number: 'INV-713' }), E(2, { number: 'INV-7130' })], sub = (t) => Object.keys(found(M('From: guest@example.com\nSubject: ' + t + '\n'), short)); // the numbering since 30 Dec 2026
+const short = [E(1, { number: 'INV-713' }), E(2, { number: 'INV-7130' })], sub = (t) => Object.keys(found(M('From: guest@example.com\nSubject: ' + t + '\n'), short));
 assert.deepStrictEqual([sub('Re: Invoice INV-713 from Horeb Tours'), sub('Re: INV-7130'), sub('INV-71'), sub('INV-20261228-713')], [[ID(1)], [ID(2)], [], []]);
+const moved = [E(1, { number: 'INV-714', subject: 'Invoice INV-20261229-001 from Horeb Tours' })], old = (t) => Object.keys(found(M('From: guest@example.com\nSubject: ' + t + '\n'), moved)); // renumbered after it was emailed
+assert.deepStrictEqual([old('Re: Invoice INV-20261229-001 from Horeb Tours'), old('Re: INV-714'), old('Re: INV-20261229-0011'), old('INV-20261229')], [[ID(1)], [ID(1)], [], []]);
 assert.deepStrictEqual(subj('Re: INV-20261228-001', 'other@example.com'), []); assert.deepStrictEqual(subj('Re: INV-20261228-001', 'guest@example.com', { at: '2026-12-28T04:00:00.000Z' }), []);
 for (const h of ['Auto-Submitted: auto-replied\n', 'X-Autoreply: yes\n', 'Precedence: bulk\n', 'Subject: Automatic reply: INV-20261228-001\n', 'Subject: Out of Office\n']) assert.deepStrictEqual(found(M('From: guest@example.com\n' + h + re(1))), {}, h);
 assert.deepStrictEqual(found(M('From: ' + ME + '\n' + re(1))), {}); assert.ok(found(M('From: guest@example.com\nAuto-Submitted: no\n' + re(1)))[ID(1)]);
