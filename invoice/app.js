@@ -2,9 +2,9 @@
 // Data lives in Supabase (tables invoices, invoice_settings, invoice_payments).
 // Two kinds of login: the admin does everything; staff make and email invoices. Hiding buttons here is only
 // for tidiness: the database refuses the rest (supabase/invoice-payments.sql).
-import { toPaise, costRate, priceWithFee, received } from '../supabase/functions/invoice-pay/fees.js?v=24';
-import { callServer, esc, money, fmtDate, isLogo, EMAIL_URL, clean, cleanAll } from './shared.js?v=24';
-import { makeInvoice, loadPdf, deliver, download, canShare } from './document.js?v=24';
+import { toPaise, costRate, priceWithFee, received } from '../supabase/functions/invoice-pay/fees.js?v=25';
+import { callServer, esc, money, fmtDate, isLogo, EMAIL_URL, clean, cleanAll } from './shared.js?v=25';
+import { makeInvoice, loadPdf, deliver, download, canShare } from './document.js?v=25';
 
 const $ = (id) => document.getElementById(id);
 const cfg = window.QC_CONFIG;
@@ -137,9 +137,12 @@ function validate(d) {
   if (!errs.length && s.total >= 1e12) bad($('items').querySelector('[data-f="rate"]'), 'The total is too large.');
   return errs;
 }
-// INV-713, INV-714 and so on, whatever the date. Invoices from before 30 Dec 2026 have the date in their number and aren't counted.
+// INV-20261230-713, INV-20261230-714 and so on. Each invoice date starts at 713 again.
 const FIRST_NUMBER = 713;
-const nextNumber = () => 'INV-' + invoices.reduce((next, v) => { const n = /^INV-(\d{1,7})$/.exec(v.invoice_number); return n ? Math.max(next, Number(n[1]) + 1) : next; }, FIRST_NUMBER);
+function nextNumber(date) {
+  const prefix = 'INV-' + date.replace(/-/g, '') + '-';
+  return prefix + invoices.reduce((next, v) => v.invoice_number.startsWith(prefix) ? Math.max(next, (parseInt(v.invoice_number.slice(prefix.length), 10) || 0) + 1) : next, FIRST_NUMBER);
+}
 
 $('saveBtn').addEventListener('click', async () => {
   if (saving) return;
@@ -178,7 +181,7 @@ $('saveBtn').addEventListener('click', async () => {
       row = ok(await write(old.invoice_number));
     } else {
       for (let i = 0; ; i++) {
-        const r = await write(nextNumber());
+        const r = await write(nextNumber(draft.date));
         if (r.error && r.error.code === '23505' && i < 3) { invoices = await fetchAll('invoices', 'id'); continue; } // someone else took that number
         row = ok(r); break;
       }
@@ -207,7 +210,7 @@ const bankReady = (p) => !!(p.bankHolder && p.bankName && p.bankAccount && p.ban
 
 function renderList() {
   const q = $('hSearch').value.trim().toLowerCase(), st = $('hStatus').value;
-  const rows = invoices.filter((v) => (!q || (v.client_name + ' ' + v.invoice_number).toLowerCase().includes(q)) && (!st || statusOf(v) === st))
+  const rows = invoices.filter((v) => (!q || (v.client_name + ' ' + v.invoice_number + ' ' + oldNumber(v)).toLowerCase().includes(q)) && (!st || statusOf(v) === st))
     .sort((a, b) => (b.invoice_date + b.created_at).localeCompare(a.invoice_date + a.created_at));
   $('list').innerHTML = rows.map((v) => { const s = statusOf(v);
     return '<li><button data-id="' + esc(v.id) + '"><span class="who"><b>' + esc(v.client_name) + '</b><small>' + esc(v.invoice_number) + ', ' + esc(fmtDate(v.invoice_date)) + '</small>' + mailMark(v) + '</span>' +
@@ -305,8 +308,10 @@ const askPost = () => asking || (asking = run('status', {}, EMAIL_URL).catch(() 
 const lastEmail = (id, kind = 'invoice') => emails.filter((m) => m.invoice_id === id && (m.kind || 'invoice') === kind && (m.status === 'sent' || m.status === 'unknown')).sort((a, b) => a.created_at.localeCompare(b.created_at)).pop();
 const lastReply = (id) => emails.filter((m) => m.invoice_id === id && m.replied_at).sort((a, b) => a.replied_at.localeCompare(b.replied_at)).pop();
 const when = (iso) => new Date(iso).toLocaleString('en-GB', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
-const emailedLine = (v) => { const m = lastEmail(v.id);
-  return !m ? '' : m.bounced_at ? '<p class="note warn">The email to ' + esc(m.to_email) + ' was not delivered. Check the address, then send it again.</p>' : m.status === 'sent' ? '<p class="muted small">Emailed to ' + esc(m.to_email) + ' on ' + esc(when(m.sent_at || m.created_at)) + '.</p>'
+// The number an invoice had when it was emailed, if it was changed afterwards: the client may use it as the payment reference.
+const oldNumber = (v) => { const m = lastEmail(v.id), n = m && /\bINV-\d+(-\d+)*/.exec(m.subject || ''); return n && n[0] !== v.invoice_number ? n[0] : ''; };
+const emailedLine = (v) => { const m = lastEmail(v.id), was = oldNumber(v);
+  return !m ? '' : m.bounced_at ? '<p class="note warn">The email to ' + esc(m.to_email) + ' was not delivered. Check the address, then send it again.</p>' : m.status === 'sent' ? '<p class="muted small">Emailed to ' + esc(m.to_email) + ' on ' + esc(when(m.sent_at || m.created_at)) + '.' + (was ? ' It went out with the old number, ' + esc(was) + ', so the client may use that as the reference.' : '') + '</p>'
     : '<p class="note warn">An email to ' + esc(m.to_email) + ' on ' + esc(when(m.created_at)) + ' may not have gone. Check the Sent folder.</p>'; };
 const paidEmailLine = (v) => { const m = lastEmail(v.id, 'paid');
   return !m ? '' : m.bounced_at ? '<p class="note warn">The payment email to ' + esc(m.to_email) + ' was not delivered.</p>' : m.status === 'sent' ? '<p class="muted small">Payment email sent to ' + esc(m.to_email) + ' on ' + esc(when(m.sent_at || m.created_at)) + '.</p>'

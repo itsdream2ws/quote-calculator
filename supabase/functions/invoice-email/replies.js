@@ -55,10 +55,14 @@ export function findReplies(sent, mail, mailbox) {
   return patches;
 }
 // Some mail apps drop the id. Then the invoice number has to be in the subject, and the sender has to be who it was sent to.
+// An invoice can have been renumbered since, so the number in the email that went out counts too.
 function byNumber(sent, subject, from, at) {
+  const has = (number) => {
+    const i = subject.toUpperCase().indexOf(number.toUpperCase());
+    return i >= 0 && !/[\w-]/.test(subject[i - 1] || ' ') && !/\w/.test(subject[i + number.length] || ' ');
+  };
   return sent.filter((e) => {
-    const i = subject.toUpperCase().indexOf(e.number.toUpperCase());
-    return i >= 0 && !/[\w-]/.test(subject[i - 1] || ' ') && !/\w/.test(subject[i + e.number.length] || ' ') &&
+    return [e.number, ...((e.subject || '').match(/\bINV-\d+(-\d+)*/g) || [])].some(has) &&
       e.to_email.toLowerCase() === from && Date.parse(e.created_at) <= Date.parse(at);
   }).sort((a, b) => a.created_at.localeCompare(b.created_at)).pop();
 }

@@ -29,7 +29,7 @@ const db = {
   // A send that never reported back: nobody knows whether it went.
   expire: async (before: string) => ok(await emails().update({ status: 'unknown', error: 'No answer' }).eq('status', 'sending').lt('created_at', before)),
   // deno-lint-ignore no-explicit-any
-  sentSince: async (at: string) => ok(await emails().select('id, invoice_id, kind, to_email, created_at, replied_at, reply_file, bounced_at, invoices(invoice_number)').in('status', ['sent', 'unknown']).gte('created_at', at).order('created_at').limit(1000)).map((e: any) => ({ ...e, number: e.invoices.invoice_number })),
+  sentSince: async (at: string) => ok(await emails().select('id, invoice_id, kind, to_email, subject, created_at, replied_at, reply_file, bounced_at, invoices(invoice_number)').in('status', ['sent', 'unknown']).gte('created_at', at).order('created_at').limit(1000)).map((e: any) => ({ ...e, number: e.invoices.invoice_number })),
   // Takes the next turn to look in the mailbox, if one is due.
   claimCheck: async (now: string, next: string) => {
     const got = ok(await sb.from('invoice_mail_check').update({ next_at: next }).eq('id', 1).lte('next_at', now).select().maybeSingle());
