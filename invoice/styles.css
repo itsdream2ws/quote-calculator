@@ -32,6 +32,7 @@ main { max-width: 1120px; margin: 0 auto; padding: 24px; }
 .cols { display: grid; grid-template-columns: minmax(0, 1fr) 380px; gap: 18px; align-items: start; } aside { position: sticky; top: 76px; }
 
 .item { display: grid; grid-template-columns: minmax(0, 1fr) 80px 120px 110px 44px; gap: 10px; align-items: end; margin-bottom: 12px; } .item label { margin: 0; } .item output { text-align: right; padding-bottom: 11px; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.off { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: end; gap: 10px; } .off label { flex: 0 1 190px; } .off select { width: 74px; } .link { min-height: 44px; padding: 0 2px; font: inherit; font-size: 15px; color: var(--brand); background: none; border: 0; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
 dl { margin: 0 0 14px; } dl div { display: flex; justify-content: space-between; gap: 12px; padding: 4px 0; } dd { margin: 0; font-variant-numeric: tabular-nums; } .grand { font-size: 22px; font-weight: 700; } .short dd { color: var(--bad); } .enough dd { color: var(--good); font-weight: 600; }
 
 .filters { display: grid; grid-template-columns: minmax(0, 1fr) 150px; gap: 10px; margin-bottom: 12px; } .filters > * { margin: 0; }
@@ -73,6 +74,7 @@ dialog { width: min(560px, calc(100vw - 24px)); max-height: calc(100dvh - 24px);
 .d-block { margin-bottom: 18px; } .d-block > b { color: #9d1d20; } .d-block a { color: #9d1d20; }
 .d-bank { border-collapse: collapse; margin-top: 4px; } .d-bank td { padding: 1px 22px 1px 0; vertical-align: top; } .d-bank td:first-child { color: #5b6666; white-space: nowrap; } .d-bank td:last-child { overflow-wrap: anywhere; } .doc .d-after { margin-top: 10px; } .doc .d-end { margin-top: 28px; font-weight: 700; }
 .d-items { width: 100%; border-collapse: collapse; } .d-items th { text-align: left; padding: 9px 10px; background: #0f1f1f; color: #fff; } .d-items td { padding: 10px; border-bottom: 1px solid #e2e4e3; vertical-align: top; } .d-items td:first-child { overflow-wrap: anywhere; } .d-items :is(th, td):not(:first-child) { text-align: right; white-space: nowrap; }
+.d-off { color: #5b6666; font-size: 13px; }
 .d-sums { width: 330px; margin: 14px 0 28px auto; border-collapse: collapse; } .d-sums td { padding: 5px 10px; } .d-sums td:last-child { text-align: right; } .d-sums .grand td { padding: 11px 10px; background: #9d1d20; color: #fff; font-size: 17px; font-weight: 700; }
 #update { position: fixed; left: 50%; top: 12px; transform: translateX(-50%); z-index: 20; display: flex; align-items: center; gap: 12px; width: max-content; max-width: calc(100vw - 24px); padding: 10px 14px; background: #fff; border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 6px 24px rgb(0 0 0 / .18); }
 
