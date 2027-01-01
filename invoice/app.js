@@ -2,9 +2,9 @@
 // Data lives in Supabase (tables invoices, invoice_settings, invoice_payments).
 // Two kinds of login: the admin does everything; staff make and email invoices. Hiding buttons here is only
 // for tidiness: the database refuses the rest (supabase/invoice-payments.sql).
-import { toPaise, costRate, priceWithFee, received } from '../supabase/functions/invoice-pay/fees.js?v=25';
-import { callServer, esc, money, fmtDate, isLogo, EMAIL_URL, clean, cleanAll } from './shared.js?v=25';
-import { makeInvoice, loadPdf, deliver, download, canShare } from './document.js?v=25';
+import { toPaise, costRate, priceWithFee, received } from '../supabase/functions/invoice-pay/fees.js?v=26';
+import { callServer, esc, money, fmtDate, isLogo, EMAIL_URL, clean, cleanAll } from './shared.js?v=26';
+import { makeInvoice, offText, loadPdf, deliver, download, canShare } from './document.js?v=26';
 
 const $ = (id) => document.getElementById(id);
 const cfg = window.QC_CONFIG;
@@ -53,7 +53,10 @@ const FEE = { fee_percent: 3, gst_percent: 18 }; // until someone changes it in 
 const feeOf = (d) => d.fee || { fee_percent: profile.feePercent == null ? FEE.fee_percent : profile.feePercent, gst_percent: profile.feeGst == null ? FEE.gst_percent : profile.feeGst };
 const feeText = (f) => Number(f.fee_percent) + '%' + (Number(f.gst_percent) ? ' + ' + Number(f.gst_percent) + '% GST' : '');
 const unitPrice = (l, d) => { const p = toPaise(num(l.rate)); return Number.isFinite(p) ? (d.cover ? priceWithFee(p, costRate(feeOf(d))) : p) : 0; };
-const lineAmount = (l, d) => { const a = Math.round(num(l.qty) * unitPrice(l, d)); return Number.isFinite(a) ? a : 0; };
+const lineFull = (l, d) => { const a = Math.round(num(l.qty) * unitPrice(l, d)); return Number.isFinite(a) ? a : 0; };
+// An item's own discount, off the whole line: an amount, or a percentage of it. `off` is null when the item has none.
+const lineOff = (l, d) => { const o = num(l.off); return o > 0 ? (l.offIn === 'pct' ? Math.round(lineFull(l, d) * o / 100) : toPaise(o)) : 0; };
+const lineAmount = (l, d) => lineFull(l, d) - lineOff(l, d);
 function sums(d) {
   const add = (x) => {
     const subtotal = d.items.reduce((s, l) => s + lineAmount(l, x), 0), discount = Math.max(0, toPaise(num(d.discount) || 0));
@@ -66,7 +69,7 @@ function sums(d) {
 
 // ---------- invoice form ----------
 const FIELDS = { fClient: 'client', fPhone: 'phone', fEmail: 'email', fDetails: 'details', fDate: 'date', fDue: 'due', fDiscount: 'discount', fTax: 'taxRate', fNotes: 'notes' };
-const blankItem = () => ({ description: '', qty: '1', rate: '' });
+const blankItem = () => ({ description: '', qty: '1', rate: '', off: null, offIn: 'inr' });
 const blank = () => ({ id: null, client: '', phone: '', email: '', details: '', date: today(), due: '', discount: '', taxRate: String((profile.gstin && profile.taxRate) || 0), notes: '', cover: false, fee: null, items: [blankItem()] });
 const hasContent = (d) => !!(d.client || d.notes || d.items.some((l) => l.description || l.rate));
 const keepDraft = () => { try { localStorage.setItem(DRAFT, JSON.stringify(draft)); } catch (e) { /* private window */ } };
@@ -86,7 +89,11 @@ function renderItems() {
     '<label>Qty<input data-f="qty" type="number" inputmode="decimal" min="0" step="any" value="' + esc(l.qty) + '"></label>' +
     '<label>Your price (₹)<input data-f="rate" type="number" inputmode="decimal" min="0" step="0.01" value="' + esc(l.rate) + '"></label>' +
     '<output>' + money(lineAmount(l, draft)) + '</output>' +
-    '<button class="x" data-del aria-label="Remove item ' + (i + 1) + '"' + (draft.items.length === 1 ? ' disabled' : '') + '>×</button></div>').join('');
+    '<button class="x" data-del aria-label="Remove item ' + (i + 1) + '"' + (draft.items.length === 1 ? ' disabled' : '') + '>×</button>' +
+    '<div class="off">' + (l.off == null ? '<button class="link" data-off="add">Add a discount</button>' :
+      '<label>Discount on this item<input data-f="off" type="number" inputmode="decimal" min="0" step="any" value="' + esc(l.off) + '"></label>' +
+      '<select aria-label="Discount in rupees or percent" data-f="offIn"><option value="inr">₹</option><option value="pct"' + (l.offIn === 'pct' ? ' selected' : '') + '>%</option></select>' +
+      '<button class="link" data-off="remove">Remove discount</button>') + '</div></div>').join('');
 }
 function renderSums() {
   say('saveMsg', '');
@@ -104,6 +111,12 @@ $('items').addEventListener('input', (e) => {
   box.querySelector('output').textContent = money(lineAmount(l, draft)); keepDraft(); renderSums();
 });
 $('items').addEventListener('click', (e) => {
+  const o = e.target.closest('[data-off]');
+  if (o) {
+    const i = o.closest('.item').dataset.i, add = o.dataset.off === 'add';
+    Object.assign(draft.items[i], { off: add ? '' : null, offIn: 'inr' }); keepDraft(); renderItems(); renderSums();
+    return $('items').children[i].querySelector(add ? '[data-f="off"]' : '[data-off]').focus();
+  }
   if (!e.target.closest('[data-del]')) return;
   draft.items.splice(e.target.closest('.item').dataset.i, 1); keepDraft(); renderItems(); renderSums();
 });
@@ -128,6 +141,8 @@ function validate(d) {
     if (!l.description.trim()) bad(f('description'), 'Item ' + (i + 1) + ' needs a description.');
     if (!(num(l.qty) > 0)) bad(f('qty'), 'Item ' + (i + 1) + ' needs a quantity above 0.');
     if (String(l.rate).trim() === '' || !(num(l.rate) >= 0)) bad(f('rate'), 'Item ' + (i + 1) + ' needs a price.');
+    if (l.off != null && l.off !== '' && !(num(l.off) >= 0)) bad(f('off'), 'The discount on item ' + (i + 1) + ' must be 0 or more.');
+    else if (lineAmount(l, d) < 0) bad(f('off'), 'The discount on item ' + (i + 1) + ' is more than its price.');
   });
   const s = sums(d);
   if (d.discount !== '' && !(num(d.discount) >= 0)) bad($('fDiscount'), 'The discount must be 0 or more.');
@@ -163,7 +178,8 @@ $('saveBtn').addEventListener('click', async () => {
     const data = cleanAll({ title: 'INVOICE', date: draft.date, dueDate: draft.due || '', validUntil: '', reference: '',
       company: { name: profile.companyName, details: [profile.companyDetails, profile.gstin && 'GSTIN ' + profile.gstin].filter(Boolean).join('\n') },
       billTo: { name: draft.client.trim(), details: draft.details.trim(), phone: draft.phone.trim(), email: draft.email.trim() },
-      currency: 'INR', items: draft.items.map((l) => ({ description: l.description.trim(), qty: num(l.qty), unitPrice: rs(unitPrice(l, draft)), amount: rs(lineAmount(l, draft)) })),
+      currency: 'INR', items: draft.items.map((l) => ({ description: l.description.trim(), qty: num(l.qty), unitPrice: rs(unitPrice(l, draft)), amount: rs(lineAmount(l, draft)),
+        ...(lineOff(l, draft) ? { discount: rs(lineOff(l, draft)), ...(l.offIn === 'pct' ? { discountPercent: num(l.off) } : {}) } : {}) })),
       subtotal: rs(s.subtotal), discount: rs(s.discount), taxLabel: 'GST', taxRate: num(draft.taxRate) || 0, tax: rs(s.tax), total: rs(s.total),
       notes: draft.notes.trim(), payment: profile.payment || '', terms: profile.terms || '', itemised: true,
       // For staff only. The payment page and the PDF never use this.
@@ -273,7 +289,7 @@ function openDetail(id) {
   mail = null;
   dlg.innerHTML = '<div class="dhead"><h2 id="dTitle">' + esc(v.invoice_number) + '</h2><i class="tag ' + s.toLowerCase() + '">' + s + '</i><button class="x" data-act="close" aria-label="Close">×</button></div>' +
     '<p><b>' + esc(v.client_name) + '</b><br><span class="muted">' + esc(fmtDate(v.invoice_date)) + '</span></p>' +
-    '<ul class="lines">' + (d.items || []).map((l) => '<li><span>' + esc(l.description) + (Number(l.qty) !== 1 ? ' × ' + esc(l.qty) : '') + '</span><span>' + money(toPaise(l.amount), d.currency) + '</span></li>').join('') + '</ul>' +
+    '<ul class="lines">' + (d.items || []).map((l) => '<li><span>' + esc(l.description) + (Number(l.qty) !== 1 ? ' × ' + esc(l.qty) : '') + (l.discount ? '<br><small class="muted">' + esc(offText(l, d.currency)) + '</small>' : '') + '</span><span>' + money(toPaise(l.amount), d.currency) + '</span></li>').join('') + '</ul>' +
     '<div class="big"><span>Total</span><b>' + money(toPaise(v.total), d.currency) + '</b></div>' +
     (admin && !paid.length && inr && d.fee && d.fee.cover ? '<p class="muted small">Only you see this: your prices come to ' + money(toPaise(d.fee.want)) + ', and you receive about ' + money(received(toPaise(v.total), costRate(d.fee))) + ' if the client pays online (Razorpay fee ' + esc(feeText(d.fee)) + ').</p>' : '') +
     paid.map((p) => paidLine(p, v)).join('') +
@@ -572,7 +588,8 @@ function typedPrices(v) {
 }
 const toDraft = (v, f = typedPrices(v)) => ({ cover: !!f && f.cover, fee: f && { fee_percent: f.fee_percent, gst_percent: f.gst_percent }, client: v.client_name, phone: v.data.billTo.phone || '', email: v.data.billTo.email || '', details: v.data.billTo.details || '', date: v.data.date, due: v.data.dueDate || '',
   discount: v.data.discount ? String(v.data.discount) : '', taxRate: String(v.data.taxRate || 0), notes: v.data.notes || '',
-  items: v.data.items.map((l, i) => ({ description: l.description, qty: String(l.qty), rate: String(f ? f.prices[i] : l.unitPrice) })) });
+  items: v.data.items.map((l, i) => ({ description: l.description, qty: String(l.qty), rate: String(f ? f.prices[i] : l.unitPrice),
+    off: l.discount ? String(l.discountPercent || l.discount) : null, offIn: l.discountPercent ? 'pct' : 'inr' })) });
 function startFrom(d) {
   if (hasContent(draft) && !confirm('Replace the invoice you were typing?')) return;
   draft = d; keepDraft(); dlg.close(); show('edit'); renderForm();

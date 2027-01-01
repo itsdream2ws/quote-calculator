@@ -11,11 +11,11 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon-192.png">
 <link rel="apple-touch-icon" href="icon-180.png">
-<link rel="stylesheet" href="styles.css?v=25">
+<link rel="stylesheet" href="styles.css?v=26">
 <link rel="preconnect" href="https://lhbxixvazowgiquiexzt.supabase.co" crossorigin>
-<link rel="modulepreload" href="shared.js?v=25">
-<link rel="modulepreload" href="document.js?v=25">
-<link rel="modulepreload" href="../supabase/functions/invoice-pay/fees.js?v=25">
+<link rel="modulepreload" href="shared.js?v=26">
+<link rel="modulepreload" href="document.js?v=26">
+<link rel="modulepreload" href="../supabase/functions/invoice-pay/fees.js?v=26">
 </head>
 <body>
 <p id="splash" class="center muted" role="status">Opening…</p>
@@ -66,7 +66,7 @@
           </div>
           <div class="card">
             <div class="two">
-              <label>Discount (₹)<input id="fDiscount" type="number" inputmode="decimal" min="0" step="0.01"></label>
+              <label>Discount on the whole invoice (₹)<input id="fDiscount" type="number" inputmode="decimal" min="0" step="0.01"></label>
               <label id="taxField">GST (%)<input id="fTax" type="number" inputmode="decimal" min="0" max="100" step="any"></label>
             </div>
             <label>Notes on the invoice<textarea id="fNotes" rows="2"></textarea></label>
@@ -150,7 +150,7 @@
 <div id="update" role="status" hidden>A new version is ready. <button class="btn" id="updateBtn">Update now</button></div>
 <div id="toast" role="status"></div>
 <script src="../vendor/supabase.min.js" defer></script>
-<script src="../config.js?v=25" defer></script>
-<script type="module" src="app.js?v=25"></script>
+<script src="../config.js?v=26" defer></script>
+<script type="module" src="app.js?v=26"></script>
 </body>
 </html>
