@@ -79,8 +79,8 @@ dialog { width: min(560px, calc(100vw - 24px)); max-height: calc(100dvh - 24px);
 .tight .d-items td { padding-top: 7px; padding-bottom: 7px; } .tight .d-items .more td { padding-top: 0; } .tight .d-items .on td { padding-bottom: 0; } .tight .d-sums { margin-bottom: 18px; } .doc.tight .d-end { margin-top: 18px; }
 .d-items :is(tr:last-child, .cut) td { border-bottom-color: #c9cfce; }
 .d-items td:first-child { border-left: 1px solid #c9cfce; } .d-items td:last-child { border-right: 1px solid #c9cfce; } .d-items th:first-child { border-left: 1px solid #0f1f1f; } .d-items th:last-child { border-right: 1px solid #0f1f1f; }
-.d-note { margin-top: 3px; font-size: 13px; }
-.d-off { font-size: 14px; }
+.d-note { margin-top: 3px; }
+.d-off { font-size: 13px; color: #555; } /* notes and discounts, lighter than the item name above them */
 .d-sums { width: 330px; margin: 14px 0 28px auto; border-collapse: collapse; } .d-sums td { padding: 5px 10px; } .d-sums td:last-child { text-align: right; } .d-sums .grand td { padding: 11px 10px; background: #9d1d20; color: #fff; font-size: 17px; font-weight: 700; }
 #update { position: fixed; left: 50%; top: 12px; transform: translateX(-50%); z-index: 20; display: flex; align-items: center; gap: 12px; width: max-content; max-width: calc(100vw - 24px); padding: 10px 14px; background: #fff; border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 6px 24px rgb(0 0 0 / .18); }
 
