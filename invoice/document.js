@@ -1,6 +1,6 @@
 // The invoice as a page: PDF or PNG.
-import { esc, br, money, fmtDate, isLogo } from './shared.js?v=31';
-import { toPaise } from '../supabase/functions/invoice-pay/fees.js?v=31';
+import { esc, br, money, fmtDate, isLogo } from './shared.js?v=32';
+import { toPaise } from '../supabase/functions/invoice-pay/fees.js?v=32';
 
 // Under an item that has its own discount. The item's amount already has it taken off.
 export const offText = (l, currency) => 'Discount' + (l.discountPercent ? ' ' + l.discountPercent + '%' : '') + ': −' + money(toPaise(l.discount), currency);
@@ -15,7 +15,7 @@ function html(v, { logo, payUrl, paid, bank }) {
     '<div class="d-meta"><h2>' + esc(d.title || 'INVOICE') + '</h2><p>' + esc(v.invoice_number) + '<br>' + esc(fmtDate(d.date)) + (d.dueDate && !paid ? '<br><b>Due ' + esc(fmtDate(d.dueDate)) + '</b>' : '') + '</p>' + (v.voided_at ? '<strong>CANCELLED</strong>' : paid ? '<strong class="ok">PAID</strong><p>' + money(paid.amount, d.currency) + '<br>on ' + esc(fmtDate(paid.at)) + '</p>' : '') + '</div></div>' +
     '<div class="d-block"><b>Bill to</b><p><strong>' + esc(v.client_name) + '</strong>' + (contact ? '<br>' + br(contact) : '') + '</p></div>' +
     '<table class="d-items"><thead><tr><th>Description</th><th>Qty</th><th>Price</th><th>Amount</th></tr></thead><tbody>' +
-    d.items.map((l) => '<tr class="keep"><td><span class="d-name">' + br(l.description) + '</span>' + (l.note ? '<div class="d-off">' + br(l.note) + '</div>' : '') + (l.discount ? '<div class="d-off">' + esc(offText(l, d.currency)) + '</div>' : '') + '</td><td>' + esc(l.qty) + '</td><td>' + m(l.unitPrice) + '</td><td>' + m(l.amount) + '</td></tr>').join('') + '</tbody></table>' +
+    d.items.map((l, i) => '<tr class="keep' + (i % 2 ? ' even' : '') + '"><td><span class="d-name">' + br(l.description) + '</span>' + (l.note ? '<div class="d-off d-note">' + br(l.note) + '</div>' : '') + (l.discount ? '<div class="d-off">' + esc(offText(l, d.currency)) + '</div>' : '') + '</td><td>' + esc(l.qty) + '</td><td>' + m(l.unitPrice) + '</td><td>' + m(l.amount) + '</td></tr>').join('') + '</tbody></table>' +
     '<table class="d-sums keep">' + (d.discount || d.tax ? sum('Subtotal', m(d.subtotal)) : '') + (d.discount ? sum('Discount', '−' + m(d.discount)) : '') +
     (d.tax ? sum(esc(d.taxLabel || 'GST') + ' ' + esc(d.taxRate) + '%', m(d.tax)) : '') + sum('Total', m(d.total), 'grand') + '</table>' +
     (open && payUrl ? '<div class="d-block keep"><b>Pay by card or online</b><p><a data-pay>' + esc(payUrl) + '</a>' + (d.fee && d.fee.cover ? '' : '<br>A payment fee may be added. You see it before you pay.') + '</p></div>' : '') +
@@ -47,9 +47,12 @@ function read(el) {
   const base = el.getBoundingClientRect(), out = [], pen = document.createElement('canvas').getContext('2d');
   const place = (r) => ({ x: r.left - base.left, y: r.top - base.top, w: r.width, h: r.height });
   for (const e of el.querySelectorAll('*')) {
-    const s = getComputedStyle(e), r = place(e.getBoundingClientRect()), line = parseFloat(s.borderBottomWidth);
+    const s = getComputedStyle(e), r = place(e.getBoundingClientRect());
     if (s.backgroundColor !== 'rgba(0, 0, 0, 0)' && s.backgroundColor !== 'transparent') out.push({ kind: 'box', ...r, color: s.backgroundColor });
-    if (line && s.borderBottomStyle !== 'none') out.push({ kind: 'box', x: r.x, y: r.y + r.h - line, w: r.w, h: line, color: s.borderBottomColor });
+    for (const side of ['Left', 'Right', 'Top', 'Bottom']) {
+      const line = parseFloat(s['border' + side + 'Width']), flat = side === 'Top' || side === 'Bottom';
+      if (line && s['border' + side + 'Style'] !== 'none') out.push({ kind: 'box', x: side === 'Right' ? r.x + r.w - line : r.x, y: side === 'Bottom' ? r.y + r.h - line : r.y, w: flat ? r.w : line, h: flat ? line : r.h, color: s['border' + side + 'Color'] });
+    }
     if (e.tagName === 'IMG' && e.naturalWidth && r.w) out.push({ kind: 'image', ...r, img: e });
   }
   // Cells side by side in one colour become one box, or a hairline can show between them.
@@ -83,6 +86,8 @@ function splitLong(items, pageH) {
     const y = l.y + shift, end = (Math.floor(y / pageH) + 1) * pageH;
     if (y + l.h > end - MARGIN + 1) { shift += end + MARGIN - y; moves.push({ from: l.y - 1, shift }); }
   }
+  // A side line or a shaded background that runs past such a break is cut there, so it continues on the next page.
+  for (const m of moves) for (const i of [...items]) if (i.kind === 'box' && i.y < m.from && i.y + i.h > m.from + 1) { items.splice(items.indexOf(i) + 1, 0, { ...i, y: m.from, h: i.y + i.h - m.from }); i.h = m.from - i.y; }
   if (moves.length) for (const i of items) { const m = moves.filter((k) => k.from <= i.y).pop(); if (m) { i.y += m.shift; if (i.base) i.base += m.shift; } }
 }
 
@@ -148,7 +153,11 @@ export async function makeInvoice(v, kind, opts) {
         const r = k.getBoundingClientRect(), y = r.top - top(), page = Math.floor(y / pageH);
         if (y + r.height > (page + 1) * pageH - MARGIN && r.height < pageH - 2 * MARGIN) {
           const gap = (page + 1) * pageH + MARGIN - y;
-          if (k.tagName === 'TR') { const s = document.createElement('tr'); s.innerHTML = '<td colspan="4" style="border:0;padding:0;height:' + gap + 'px"></td>'; k.before(s); } else k.style.marginTop = gap + (parseFloat(getComputedStyle(k).marginTop) || 0) + 'px';
+          if (k.tagName === 'TR' && k.previousElementSibling) { // the column headings again, at the top of the new page
+            const s = document.createElement('tr'); s.innerHTML = '<td colspan="4" style="border:0;padding:0;height:' + gap + 'px"></td>';
+            k.previousElementSibling.classList.add('cut'); k.before(s, k.closest('table').tHead.rows[0].cloneNode(true));
+          } else if (k.tagName === 'TR') { const t = k.closest('table'); t.style.marginTop = gap + r.top - t.getBoundingClientRect().top + 'px'; } // no headings alone at the bottom of a page
+          else k.style.marginTop = gap + (parseFloat(getComputedStyle(k).marginTop) || 0) + 'px';
         }
       }
     }
