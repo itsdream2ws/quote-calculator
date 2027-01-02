@@ -1,6 +1,6 @@
 // The invoice as a page: PDF or PNG.
-import { esc, br, money, fmtDate, isLogo } from './shared.js?v=30';
-import { toPaise } from '../supabase/functions/invoice-pay/fees.js?v=30';
+import { esc, br, money, fmtDate, isLogo } from './shared.js?v=31';
+import { toPaise } from '../supabase/functions/invoice-pay/fees.js?v=31';
 
 // Under an item that has its own discount. The item's amount already has it taken off.
 export const offText = (l, currency) => 'Discount' + (l.discountPercent ? ' ' + l.discountPercent + '%' : '') + ': −' + money(toPaise(l.discount), currency);
@@ -132,6 +132,8 @@ function picture(w, h, draw, most = Infinity) {
   draw(c.getContext('2d'), c.width, c.height); return c.toDataURL('image/png');
 }
 
+export const fileName = (v, kind) => (v.invoice_number + '_' + v.client_name).replace(/[^\p{L}\p{M}\p{N}_-]+/gu, '_').slice(0, 60) + '.' + kind;
+
 // Returns the finished file. The browser lays the page out; then the same drawing becomes a PDF with real text, or a picture.
 export async function makeInvoice(v, kind, opts) {
   const fonts = await loadPdf();
@@ -153,9 +155,8 @@ export async function makeInvoice(v, kind, opts) {
     const items = read(el), link = el.querySelector('[data-pay]');
     if (link) { const top = link.getBoundingClientRect().top - el.getBoundingClientRect().top, h = link.getBoundingClientRect().height; for (const i of items) i.pay = i.kind === 'text' && i.y >= top - 2 && i.y < top + h && opts.payUrl.includes(i.text); }
     if (kind === 'pdf') splitLong(items, pageH);
-    const name = (v.invoice_number + '_' + v.client_name).replace(/[^\p{L}\p{M}\p{N}_-]+/gu, '_').slice(0, 60);
     const blob = kind === 'png' ? await drawPicture(items, W, el.offsetHeight) : drawPdf(items, fonts, W, pageH, { title: 'Invoice ' + v.invoice_number, payUrl: opts.payUrl });
-    return new File([blob], name + '.' + kind, { type: blob.type });
+    return new File([blob], fileName(v, kind), { type: blob.type });
   } finally { el.remove(); }
 }
 
