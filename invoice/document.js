@@ -1,9 +1,18 @@
 // The invoice as a page: PDF or PNG.
-import { esc, br, money, fmtDate, isLogo } from './shared.js?v=37';
-import { toPaise } from '../supabase/functions/invoice-pay/fees.js?v=37';
+import { esc, br, money, fmtDate, isLogo } from './shared.js?v=38';
+import { toPaise } from '../supabase/functions/invoice-pay/fees.js?v=38';
 
 // Under an item that has its own discount. The item's amount already has it taken off.
 export const offText = (l, currency) => 'Discount' + (l.discountPercent ? ' ' + l.discountPercent + '%' : '') + ': −' + money(toPaise(l.discount), currency);
+
+// A long note is several rows, a few lines each, so that it can continue on the next page.
+function itemRows(l, even, currency) {
+  const m = (n) => money(toPaise(n), currency), lines = (l.note || '').split('\n'), parts = [];
+  while (lines.length) parts.push(lines.splice(0, lines.length > 12 || parts.length ? 3 : 12).join('\n'));
+  return parts.map((note, i) => '<tr class="keep' + (even ? ' even' : '') + (i ? ' more' : '') + (i < parts.length - 1 ? ' on' : '') + '"><td>' + (i ? '' : br(l.description)) +
+    (note ? '<div class="d-off d-note">' + br(note) + '</div>' : '') + (l.discount && i === parts.length - 1 ? '<div class="d-off">' + esc(offText(l, currency)) + '</div>' : '') + '</td>' +
+    (i ? '<td></td><td></td><td></td>' : '<td>' + esc(l.qty) + '</td><td>' + m(l.unitPrice) + '</td><td>' + m(l.amount) + '</td>') + '</tr>').join('');
+}
 
 function html(v, { logo, payUrl, paid, bank }) {
   const d = v.data, m = (n) => money(toPaise(n), d.currency), block = (t, s) => s ? '<div class="d-block keep"><b>' + t + '</b><p>' + br(s) + '</p></div>' : '';
@@ -15,7 +24,7 @@ function html(v, { logo, payUrl, paid, bank }) {
     '<div class="d-meta"><h2>' + esc(d.title || 'INVOICE') + '</h2><p>' + esc(v.invoice_number) + '<br>' + esc(fmtDate(d.date)) + (d.dueDate && !paid ? '<br><b>Due ' + esc(fmtDate(d.dueDate)) + '</b>' : '') + '</p>' + (v.voided_at ? '<strong>CANCELLED</strong>' : paid ? '<strong class="ok">PAID</strong><p>' + money(paid.amount, d.currency) + '<br>on ' + esc(fmtDate(paid.at)) + '</p>' : '') + '</div></div>' +
     '<div class="d-block"><b>Bill to</b><p><strong>' + esc(v.client_name) + '</strong>' + (contact ? '<br>' + br(contact) : '') + '</p></div>' +
     '<table class="d-items"><thead><tr><th>Description</th><th>Qty</th><th>Price</th><th>Amount</th></tr></thead><tbody>' +
-    d.items.map((l, i) => '<tr class="keep' + (i % 2 ? ' even' : '') + '"><td>' + br(l.description) + (l.note ? '<div class="d-off d-note">' + br(l.note) + '</div>' : '') + (l.discount ? '<div class="d-off">' + esc(offText(l, d.currency)) + '</div>' : '') + '</td><td>' + esc(l.qty) + '</td><td>' + m(l.unitPrice) + '</td><td>' + m(l.amount) + '</td></tr>').join('') + '</tbody></table>' +
+    d.items.map((l, i) => itemRows(l, i % 2, d.currency)).join('') + '</tbody></table>' +
     '<table class="d-sums keep">' + (d.discount || d.tax ? sum('Subtotal', m(d.subtotal)) : '') + (d.discount ? sum('Discount', '−' + m(d.discount)) : '') +
     (d.tax ? sum(esc(d.taxLabel || 'GST') + ' ' + esc(d.taxRate) + '%', m(d.tax)) : '') + sum('Total', m(d.total), 'grand') + '</table>' +
     (open && payUrl ? '<div class="d-block keep"><b>Pay by card or online</b><p><a data-pay>' + esc(payUrl) + '</a>' + (d.fee && d.fee.cover ? '' : '<br>A payment fee may be added. You see it before you pay.') + '</p></div>' : '') +
@@ -40,7 +49,7 @@ export const loadPdf = () => ready || (ready = (async () => {
 })().catch(() => { ready = null; throw new Error('No connection. Check the internet and try again.'); }));
 
 const FAMILY = 'Invoice, system-ui, sans-serif'; // the others only for letters the invoice font doesn't have
-const MARGIN = 40;                               // empty space at the top and bottom of each page
+const TOP = 84, BOTTOM = 76;                     // space kept free on each page for the small header (from page 2) and footer
 
 // Reads the laid-out page as a list of things to draw: boxes, pictures and lines of text, in page pixels.
 function read(el) {
@@ -51,7 +60,7 @@ function read(el) {
     if (s.backgroundColor !== 'rgba(0, 0, 0, 0)' && s.backgroundColor !== 'transparent') out.push({ kind: 'box', ...r, color: s.backgroundColor });
     for (const side of ['Left', 'Right', 'Top', 'Bottom']) {
       const line = parseFloat(s['border' + side + 'Width']), flat = side === 'Top' || side === 'Bottom';
-      if (line && s['border' + side + 'Style'] !== 'none') out.push({ kind: 'box', x: side === 'Right' ? r.x + r.w - line : r.x, y: side === 'Bottom' ? r.y + r.h - line : r.y, w: flat ? r.w : line, h: flat ? line : r.h, color: s['border' + side + 'Color'] });
+      if (line && s['border' + side + 'Style'] !== 'none' && s['border' + side + 'Color'] !== 'rgba(0, 0, 0, 0)') out.push({ kind: 'box', x: side === 'Right' ? r.x + r.w - line : r.x, y: side === 'Bottom' ? r.y + r.h - line : r.y, w: flat ? r.w : line, h: flat ? line : r.h, color: s['border' + side + 'Color'] });
     }
     if (e.tagName === 'IMG' && e.naturalWidth && r.w) out.push({ kind: 'image', ...r, img: e });
   }
@@ -79,12 +88,45 @@ function read(el) {
   return out;
 }
 
+// Where something has to start instead, if at y it would reach into the space kept free at the top or bottom of a page.
+function nextStart(y, h, pageH) {
+  const page = Math.floor(y / pageH);
+  return y + h > (page + 1) * pageH - BOTTOM ? (page + 1) * pageH + TOP : page && y < page * pageH + TOP - 1 ? page * pageH + TOP : 0;
+}
+
+// Moves each row or block that would be cut by the end of a page to the next page.
+function paginate(el, pageH) {
+  const at = (k) => k.getBoundingClientRect().top - el.getBoundingClientRect().top;
+  for (const k of el.querySelectorAll('.keep')) {
+    const last = k.matches('.d-items tr:last-child:not(.more)') && el.querySelector('.d-sums'); // the last item stays with the total
+    const y = at(k), h = last ? at(last) + last.offsetHeight - y : k.offsetHeight, to = h < pageH - TOP - BOTTOM && nextStart(y, h, pageH);
+    if (!to) continue;
+    if (k.tagName === 'TR' && k.previousElementSibling) { // the column headings again, at the top of the new page
+      const s = document.createElement('tr'); s.innerHTML = '<td colspan="4" style="border:0;padding:0;height:' + (to - y) + 'px"></td>';
+      k.previousElementSibling.classList.add('cut'); k.before(s, k.closest('table').tHead.rows[0].cloneNode(true)); continue;
+    }
+    const box = k.tagName === 'TR' ? k.closest('table') : k, goal = box === k ? to : to - y + at(box); // no headings alone at the bottom of a page
+    for (let i = 0; i < 2; i++) box.style.marginTop = (parseFloat(getComputedStyle(box).marginTop) || 0) + goal - at(box) + 'px'; // twice, as the first bit of a margin can disappear into the one above it
+  }
+}
+
+// The small header from page 2 on, and the page number on every page.
+function pageMarks(items, W, pageH, v) {
+  const pages = Math.floor((Math.max(...items.map((i) => i.y + i.h)) - 1) / pageH) + 1, pen = document.createElement('canvas').getContext('2d'), side = 52;
+  const text = (t, base, right) => { pen.font = '400 12px ' + FAMILY; const w = pen.measureText(t).width; items.push({ kind: 'text', text: t, x: right ? W - side - w : side, y: base - 12, w, h: 16, base, size: 12, weight: 400, right, color: 'rgb(0, 0, 0)' }); };
+  const line = (y) => items.push({ kind: 'box', x: side, y, w: W - 2 * side, h: 1, color: 'rgb(201, 207, 206)' });
+  for (let n = 0; n < pages; n++) {
+    if (n) { text(v.data.company.name, n * pageH + 46); text(v.invoice_number, n * pageH + 46, true); line(n * pageH + 58); }
+    line((n + 1) * pageH - 54); text('Page ' + (n + 1) + ' of ' + pages, (n + 1) * pageH - 34, true);
+  }
+}
+
 // A row or a block that is longer than a page is split between two of its lines.
 function splitLong(items, pageH) {
   const moves = []; let shift = 0;
   for (const l of items.filter((i) => i.kind === 'text').sort((a, b) => a.y - b.y)) {
-    const y = l.y + shift, end = (Math.floor(y / pageH) + 1) * pageH;
-    if (y + l.h > end - MARGIN + 1) { shift += end + MARGIN - y; moves.push({ from: l.y - 1, shift }); }
+    const y = l.y + shift, to = nextStart(y, l.h - 1, pageH);
+    if (to) { shift += to - y; moves.push({ from: l.y - 1, shift }); }
   }
   // A side line or a shaded background that runs past such a break is cut there, so it continues on the next page.
   for (const m of moves) for (const i of [...items]) if (i.kind === 'box' && i.y < m.from && i.y + i.h > m.from + 1) { items.splice(items.indexOf(i) + 1, 0, { ...i, y: m.from, h: i.y + i.h - m.from }); i.h = m.from - i.y; }
@@ -148,22 +190,17 @@ export async function makeInvoice(v, kind, opts) {
   try {
     await Promise.all([...el.querySelectorAll('img')].map((i) => i.decode().catch(() => {})));
     const W = el.offsetWidth, pageH = W * 297 / 210, top = () => el.getBoundingClientRect().top;
-    if (kind === 'pdf') { // push a row that would be cut in half onto the next page
-      for (const k of el.querySelectorAll('.keep')) {
-        const r = k.getBoundingClientRect(), y = r.top - top(), page = Math.floor(y / pageH);
-        if (y + r.height > (page + 1) * pageH - MARGIN && r.height < pageH - 2 * MARGIN) {
-          const gap = (page + 1) * pageH + MARGIN - y;
-          if (k.tagName === 'TR' && k.previousElementSibling) { // the column headings again, at the top of the new page
-            const s = document.createElement('tr'); s.innerHTML = '<td colspan="4" style="border:0;padding:0;height:' + gap + 'px"></td>';
-            k.previousElementSibling.classList.add('cut'); k.before(s, k.closest('table').tHead.rows[0].cloneNode(true));
-          } else if (k.tagName === 'TR') { const t = k.closest('table'); t.style.marginTop = gap + r.top - t.getBoundingClientRect().top + 'px'; } // no headings alone at the bottom of a page
-          else k.style.marginTop = gap + (parseFloat(getComputedStyle(k).marginTop) || 0) + 'px';
-        }
+    if (kind === 'pdf') {
+      const plain = el.innerHTML, pages = () => { paginate(el, pageH); const all = [...el.querySelectorAll('.keep')].pop() || el.lastElementChild; return Math.ceil((all.getBoundingClientRect().bottom - top()) / pageH); };
+      const normal = pages();
+      if (normal > 1) { // slightly closer rows, if that saves a page
+        el.innerHTML = plain; el.classList.add('tight');
+        if (pages() >= normal) { el.classList.remove('tight'); el.innerHTML = plain; pages(); }
       }
     }
     const items = read(el), link = el.querySelector('[data-pay]');
     if (link) { const top = link.getBoundingClientRect().top - el.getBoundingClientRect().top, h = link.getBoundingClientRect().height; for (const i of items) i.pay = i.kind === 'text' && i.y >= top - 2 && i.y < top + h && opts.payUrl.includes(i.text); }
-    if (kind === 'pdf') splitLong(items, pageH);
+    if (kind === 'pdf') { splitLong(items, pageH); pageMarks(items, W, pageH, v); }
     const blob = kind === 'png' ? await drawPicture(items, W, el.offsetHeight) : drawPdf(items, fonts, W, pageH, { title: 'Invoice ' + v.invoice_number, payUrl: opts.payUrl });
     return new File([blob], fileName(v, kind), { type: blob.type });
   } finally { el.remove(); }
