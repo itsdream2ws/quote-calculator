@@ -2,10 +2,10 @@
 // Data lives in Supabase (tables invoices, invoice_settings, invoice_payments).
 // Two kinds of login: the admin does everything; staff make and email invoices. Hiding buttons here is only
 // for tidiness: the database refuses the rest (supabase/invoice-payments.sql).
-import { toPaise, costRate, priceWithFee, received } from '../supabase/functions/invoice-pay/fees.js?v=44';
-import { callServer, esc, br, money, fmtDate, isLogo, EMAIL_URL, clean, cleanAll } from './shared.js?v=44';
-import { makeExcel } from './excel.js?v=44';
-import { makeInvoice, measure, fileName, offText, loadPdf, deliver, download, canShare } from './document.js?v=44';
+import { toPaise, costRate, priceWithFee, received } from '../supabase/functions/invoice-pay/fees.js?v=45';
+import { callServer, esc, br, money, fmtDate, isLogo, EMAIL_URL, clean, cleanAll } from './shared.js?v=45';
+import { makeExcel } from './excel.js?v=45';
+import { makeInvoice, measure, fileName, offText, loadPdf, deliver, download, canShare } from './document.js?v=45';
 
 const $ = (id) => document.getElementById(id);
 const cfg = window.QC_CONFIG;

@@ -133,12 +133,12 @@ for (const [, row] of page.matchAll(/<row [^>]*>(.*?)<\/row>/g)) { const cols = 
 const merged = [...page.matchAll(/mergeCell ref="([A-Z])(\d+):([A-Z])(\d+)"/g)].map((m) => [m[1], +m[2], m[3], +m[4]]);
 assert(merged.length && merged.every((m, i) => merged.every((n, k) => k === i || n[1] > m[3] || n[3] < m[1] || n[0] > m[2] || n[2] < m[0])));
 const formulas = [...page.matchAll(/<c r="([A-Z])(\d+)"[^>]*><f>(.*?)<\/f><v>(.*?)<\/v>/g)];
-assert.equal(formulas.length, long.data.items.length + 3); // an amount for each item, then subtotal, GST and total
-assert(formulas[0][3].includes('*(1-10%)') && formulas[0][4] === '90' && formulas.at(-4)[3].includes('-2,2)') && /^SUM\([A-Z]\d+:[A-Z]\d+\)$/.test(formulas.at(-3)[3]) && formulas.at(-2)[3].endsWith('*5%,2)') && /^[A-Z]\d+\+[A-Z]\d+\+[A-Z]\d+$/.test(formulas.at(-1)[3]));
+assert.equal(formulas.length, long.data.items.length + 7 + 3); // an amount for each item and each ready row, then subtotal, GST and total
+assert(formulas[0][3].includes('*(1-10%)') && formulas[0][4] === '90' && formulas.at(-11)[3].includes('-2,2)') && formulas.at(-4)[4] === '' && /^SUM\([A-Z]\d+:[A-Z]\d+\)$/.test(formulas.at(-3)[3]) && formulas.at(-2)[3].endsWith('*5%,2)') && /^[A-Z]\d+\+[A-Z]\d+\+[A-Z]\d+$/.test(formulas.at(-1)[3]));
 const [from, to] = formulas.at(-3)[3].match(/\d+/g).map(Number), rows = formulas.slice(0, -3).map((f) => +f[2]); assert(from < rows[0] && to > rows.at(-1)); // also counts an item added at the very end
 assert(page.includes('>000011112222</t>') && !formulas.some((f) => f[3].includes('1+1')) && !print.includes('Item list'));
 // Each page fits on A4 between its margins, in the whole points that Excel on a Mac rounds to, and the columns leave room for a wider drawing.
-const points = [...page.matchAll(/<row [^>]*ht="([\d.]+)"/g)].map((m) => +m[1]), cuts = [0, ...[...page.matchAll(/<brk id="(\d+)"/g)].map((m) => +m[1]), points.length], margin = (k) => +page.match(new RegExp(' ' + k + '="([\\d.]+)"'))[1] * 72;
+const points = [...page.matchAll(/<row [^>]*ht="([\d.]+)" customHeight="1"( hidden)?/g)].map((m) => m[2] ? 0 : +m[1]), cuts = [0, ...[...page.matchAll(/<brk id="(\d+)"/g)].map((m) => +m[1]), points.length], margin = (k) => +page.match(new RegExp(' ' + k + '="([\\d.]+)"'))[1] * 72;
 assert(cuts.length > 2 && points.every(Number.isInteger) && cuts.slice(1).every((c, i) => points.slice(cuts[i], c).reduce((a, h) => a + h, 0) < 841 - margin('top') - margin('bottom') - 8));
 assert([...page.matchAll(/<col [^>]*width="([\d.]+)"/g)].reduce((a, m) => a + m[1] * 6, 0) * 1.06 < 595 - margin('left') - margin('right'));
 for (const [, t] of page.matchAll(/<oddFooter>(.*?)<\//g)) assert(t.replace(/&amp;/g, '&').replace(/&quot;/g, '"').replace(/&#10;/g, '\n').length <= 255);

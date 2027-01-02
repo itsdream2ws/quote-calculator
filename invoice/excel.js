@@ -1,6 +1,6 @@
 // One invoice as an Excel file, with one sheet that prints like the PDF and can be added to (excel-page.js). An .xlsx file is a zip of a few
 // small text files, written here directly, so no library is needed.
-import { invoicePage } from './excel-page.js?v=44';
+import { invoicePage } from './excel-page.js?v=45';
 
 const xml = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])).replace(/[\u0000-\u0008\u000B-\u001F\uFFFE\uFFFF]/g, '');
 // Collects fonts, fills, borders and formats. Gives each combination a number, which is what a cell refers to.
@@ -42,12 +42,12 @@ function tableLook(parts, price, end) { // parts: the table's rows on each page
 function pageXml(v, { rows, breaks, logo, joined, parts, widths, price, last }) {
   const at = (x, y) => String.fromCharCode(65 + x) + y, font = '&9&"Arial,Regular"', line = '&7&"Arial,Regular"&KC9CFCE' + '_'.repeat(133), far = '\u00a0'.repeat(7); // the page's margins are narrower than the PDF's, in case a printer or an older Excel draws the columns wider
   const merges = joined.filter(([x, y, x2, y2]) => x !== x2 || y !== y2).map(([x, y, x2, y2]) => at(x, y) + ':' + at(x2, y2)).concat(rows.flatMap((r, i) => r.cells.filter((c) => c[1] > c[0] && !c.apart && !joined.some((j) => j[0] === c[0] && j[1] === i + 1)).map((c) => at(c[0], i + 1) + ':' + at(c[1], i + 1))));
-  const data = rows.map((r, i) => '<row r="' + (i + 1) + '" ht="' + r.pt + '" customHeight="1">' + [...r.cells].sort((a, b) => a[0] - b[0]).map(([x, to, value, s]) => Array.from({ length: to - x + 1 }, (_, k) => {
+  const data = rows.map((r, i) => '<row r="' + (i + 1) + '" ht="' + r.pt + '" customHeight="1"' + (r.fold ? ' hidden="1" outlineLevel="' + r.fold + '"' : '') + (r.folds ? ' collapsed="1"' : '') + '>' + [...r.cells].sort((a, b) => a[0] - b[0]).map(([x, to, value, s]) => Array.from({ length: to - x + 1 }, (_, k) => {
     const c = '<c r="' + at(x + k, i + 1) + '" s="' + s + '"';
-    return k || value === '' ? c + '/>' : typeof value === 'number' ? c + '><v>' + value + '</v></c>' : value.f ? c + '><f>' + xml(value.f) + '</f><v>' + value.v + '</v></c>' : c + ' t="inlineStr"><is><t xml:space="preserve">' + xml(value) + '</t></is></c>';
+    return k || value === '' ? c + '/>' : typeof value === 'number' ? c + '><v>' + value + '</v></c>' : value.f ? c + (value.v === '' ? ' t="str"' : '') + '><f>' + xml(value.f) + '</f><v>' + value.v + '</v></c>' : c + ' t="inlineStr"><is><t xml:space="preserve">' + xml(value) + '</t></is></c>';
   }).join('')).join('') + '</row>').join('');
   const mail = (s) => xml(s).replace(/\n/g, '&#10;'), foot = mail('&C' + line + '\n&3\u00a0\n&9\u00a0&R' + font + '&7\u00a0\n&3\u00a0\n&9Page &P of &N' + far);
-  return '<sheetViews><sheetView showGridLines="0" tabSelected="1" workbookViewId="0"/></sheetViews><sheetFormatPr defaultRowHeight="15"/><cols>' + widths.map((w, i) => '<col min="' + (i + 1) + '" max="' + (i + 1) + '" width="' + w / 8 + '" customWidth="1"/>').join('') + '</cols><sheetData>' + data + '</sheetData>' +
+  return '<sheetPr><outlinePr summaryBelow="0"/></sheetPr><sheetViews><sheetView showGridLines="0" tabSelected="1" workbookViewId="0"/></sheetViews><sheetFormatPr defaultRowHeight="15" outlineLevelRow="7"/><cols>' + widths.map((w, i) => '<col min="' + (i + 1) + '" max="' + (i + 1) + '" width="' + w / 8 + '" customWidth="1"/>').join('') + '</cols><sheetData>' + data + '</sheetData>' +
     '<mergeCells count="' + merges.length + '">' + merges.map((m) => '<mergeCell ref="' + m + '"/>').join('') + '</mergeCells>' + tableLook(parts, price, last) + '<printOptions horizontalCentered="1"/><pageMargins left="0.3" right="0.3" top="0.3125" bottom="0.63" header="0.2" footer="0.33"/><pageSetup paperSize="9" scale="100" orientation="portrait"/>' +
     '<headerFooter><oddFooter>' + foot + '</oddFooter></headerFooter>' +
     (breaks.length ? '<rowBreaks count="' + breaks.length + '" manualBreakCount="' + breaks.length + '">' + breaks.map((n) => '<brk id="' + n + '" max="16383" man="1"/>').join('') + '</rowBreaks>' : '') +
