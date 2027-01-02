@@ -136,6 +136,7 @@ const formulas = [...page.matchAll(/<c r="([A-Z])(\d+)"[^>]*><f>(.*?)<\/f><v>(.*
 assert.equal(formulas.length, long.data.items.length + 7 + 3); // an amount for each item and each ready row, then subtotal, GST and total
 assert(formulas[0][3].includes('*(1-10%)') && formulas[0][4] === '90' && formulas.at(-11)[3].includes('-2,2)') && formulas.at(-4)[4] === '' && /^SUM\([A-Z]\d+:[A-Z]\d+\)$/.test(formulas.at(-3)[3]) && formulas.at(-2)[3].endsWith('*5%,2)') && /^[A-Z]\d+\+[A-Z]\d+\+[A-Z]\d+$/.test(formulas.at(-1)[3]));
 const [from, to] = formulas.at(-3)[3].match(/\d+/g).map(Number), rows = formulas.slice(0, -3).map((f) => +f[2]); assert(from < rows[0] && to > rows.at(-1)); // also counts an item added at the very end
+assert(page.includes('>a\nb\nc\n</t>')); // an item's notes are one cell
 assert(page.includes('>000011112222</t>') && !formulas.some((f) => f[3].includes('1+1')) && !print.includes('Item list'));
 // Each page fits on A4 between its margins, in the whole points that Excel on a Mac rounds to, and the columns leave room for a wider drawing.
 const points = [...page.matchAll(/<row [^>]*ht="([\d.]+)" customHeight="1"( hidden)?/g)].map((m) => m[2] ? 0 : +m[1]), cuts = [0, ...[...page.matchAll(/<brk id="(\d+)"/g)].map((m) => +m[1]), points.length], margin = (k) => +page.match(new RegExp(' ' + k + '="([\\d.]+)"'))[1] * 72;

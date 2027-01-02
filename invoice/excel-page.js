@@ -1,9 +1,9 @@
 // The invoice as an Excel sheet that prints like the PDF and that can be added to. Sizes are the PDF's, in pixels (styles.css, .doc). The
 // column widths and line breaks come from the PDF's own layout (measure in document.js). Every line of text is a row of its own, because Excel
 // has no line spacing, and each page of the PDF ends with a page break. Amounts and totals are formulas.
-import { money, fmtDate, isLogo } from './shared.js?v=45';
-import { offText, bankRows, transferText, TOP, BOTTOM } from './document.js?v=45';
-import { toPaise } from '../supabase/functions/invoice-pay/fees.js?v=45';
+import { money, fmtDate, isLogo } from './shared.js?v=46';
+import { offText, bankRows, transferText, TOP, BOTTOM } from './document.js?v=46';
+import { toPaise } from '../supabase/functions/invoice-pay/fees.js?v=46';
 
 const FULL = 690, SIDE = 52, EDGE = 30, PAGE = 1123, SUMS = 330, SPARE = 7; // the text's width, the space beside and above it, the printer's top margin, a page's height, the width of the total, ready rows for more items (Excel folds 7 deep)
 
@@ -79,17 +79,15 @@ function layout(v, { payUrl, paid, bank, logo, cols, label, left: leftWidth, lin
     const small = { size: 13, color: '#555555' }, source = (l.note || '').split('\n'), parts = [];
     while (source.length) parts.push(source.splice(0, source.length > 12 || parts.length ? 3 : 12).join('\n')); // as itemRows in document.js
     parts.forEach((note, k) => {
-      const last = k === parts.length - 1, out = k ? [] : lines(l.description, width).map((t) => [t, 21, {}]);
-      if (note) out.push(...lines(note, width, 13).map((t, n) => [t, n ? 19.5 : 22.5, small]));
-      if (last && l.discount) out.push(...lines(offText(l, d.currency), width, 13).map((t) => [t, 19.5, small]));
-      // An item of one line is centered in its row. Otherwise the lines stand at the bottom of their rows, 2.5 pixels higher than in the PDF's
-      // boxes, and a small row below them makes up for it. The space in that row tells tableLook that the item isn't over yet.
-      const first = k ? 0 : 1, one = first && last && out.length === 1, list = out.map(([t, h, look], n) => {
-        const top = first && !n, o = { v: one ? 'center' : 'bottom', h: 'right' };
-        return { h: h + (top ? pad : 0) + (one ? pad + 1 : n ? 0 : -2.5) + (!last && n === out.length - 1 ? 3.5 : 0), cells: [cell(0, table[1], t, { indent: 1, v: o.v, shrink: 1, ...look }), cell(table[1], table[2], top ? Number(l.qty) : '', { ...o, num: 'General_0' }),
+      const last = k === parts.length - 1, name = k ? [] : lines(l.description, width), under = [note, last && l.discount ? offText(l, d.currency) : ''].filter(Boolean).join('\n');
+      // The name takes a row per line, with the numbers in the first one. Everything under it is one cell, to be changed as one text. Excel
+      // spreads that cell's lines evenly over its height, so the height sets the PDF's line spacing. lift: where its first line starts.
+      const lift = under && !k ? (note ? 7 : 4) : 0, one = name.length === 1, list = name.map((t, n) => {
+        const top = !n, end = n === name.length - 1, o = { v: one ? 'center' : top ? 'bottom' : under || !end ? 'center' : 'top', h: 'right' };
+        return { h: 21 + (top ? pad : 0) + (end ? under ? lift : pad + 1 : 0), cells: [cell(0, table[1], t, { indent: 1, v: o.v, shrink: 1 }), cell(table[1], table[2], top ? Number(l.qty) : '', { ...o, num: 'General_0' }),
           cell(table[2], table[3], top ? Number(l.unitPrice) || 0 : '', { ...o, num: lakh, shrink: 1 }), cell(table[3], FULL, top ? { f: sumUp(less), v: Number(l.amount) || 0 } : '', { ...o, num: lakh, shrink: 1 })] };
       });
-      if (last && !one) list.push({ h: pad + 3.5, cells: [cell(0, table[1], ' ', { size: 4 }), ...[1, 2, 3].map((c) => cell(table[c], table[c + 1] || FULL, '', {}))] });
+      if (under) list.push({ h: lines(under, width, 13).length * 19.5 + (note ? 3 : 0) - lift + (last ? pad : 0) + 1, more: k, cells: [cell(0, table[1], { t: under, end: last }, { ...small, indent: 1, v: 'justify', wrap: 1 }), ...[1, 2, 3].map((c) => cell(table[c], table[c + 1] || FULL, '', {}))] });
       blocks.push({ table: 1, first: !i && !k, rows: list });
     });
     if (i === d.items.length - 1 && parts.length === 1) blocks[blocks.length - 1].last = 1;
@@ -133,14 +131,17 @@ function layout(v, { payUrl, paid, bank, logo, cols, label, left: leftWidth, lin
       newPage(); if (b.table && !b.first) { rows.push(th()); y += 39.1; } part = null;
     } else if (gap) { if (b.sums) where.gap = at(); add(gap); y += gap; }
     if (b.first) { where.head = at(); rows.push(th()); y += 39; }
-    if (b.table) { if (!part) parts.push(part = [at(), 0]); part[1] = rows.length + b.rows.length; }
+    if (b.table) { if (!part) parts.push(part = [at(), 0]); }
     for (const r of b.rows) {
       if (r.key) where[r.key] = at();
-      rows.push(r); y += r.h;
+      const above = rows[rows.length - 1]; y += r.h;
+      // The rest of a long note goes on in the same cell, up to a new page or the highest row that Excel allows (409 points).
+      if (r.more && part[0] < at() && above.h + r.h < 540) { above.h += r.h; const a = above.cells[0][2], m = r.cells[0][2]; a.t += '\n' + m.t; a.end = m.end; } else rows.push(r);
       // Terms longer than a page go on over the next ones.
       if (b !== blocks[i] || height(b.rows) < PAGE - TOP - BOTTOM) continue;
       if (y + 21 > PAGE - BOTTOM) newPage();
     }
+    if (b.table) part[1] = rows.length;
     if (b.table && !blocks[i + 1].table) { rows[rows.length - 1].folds = 1; for (let n = 1; n <= SPARE; n++) rows.push(spare(n)); part[1] = rows.length; }
   });
   rows.forEach((r, i) => { for (const c of r.cells) if (c[2] && c[2].f) c[2] = { f: c[2].f(i + 1), v: c[2].v }; });
