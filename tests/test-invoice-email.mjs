@@ -130,12 +130,17 @@ assert.deepStrictEqual(plain.slice(0, 3), [['Invoice number', 'Client', 'Invoice
 assert.deepStrictEqual(excelRows({ ...sheet, data: { ...sheet.data, dueDate: '2027-01-09' } })[1][3].n, 46396); assert.equal(plain[3][0], 'Item');
 assert.deepStrictEqual(plain.slice(4, 6), [['=1+1', 'n', 2, 50, 10, 10, 90], ['Visa', '', 1, 20, '', '', 20]]);
 assert.deepStrictEqual(plain.slice(6).map((r) => [r[0], r[6]]), [['Subtotal', 110], ['Discount on the whole invoice', -10], ['Total', 100]]);
-const book = await makeExcel(sheet).text(); assert(book.startsWith('PK') && book.includes('>=1+1</t>') && book.includes('A &amp; B') && !book.includes('<f>'));
-// The sheet that prints like the PDF. Excel refuses a file with overlapping merged cells or cells out of order, and amounts must stay numbers.
-const long = { ...sheet, data: { ...sheet.data, items: Array.from({ length: 40 }, (_, i) => ({ description: 'Item ' + i, note: i % 3 ? '' : 'a\nb\nc', qty: 1, unitPrice: 5, amount: 5 })) } };
-const print = await makeExcel(long, { bank: { bankHolder: 'SAMPLE', bankAccount: '000011112222' } }).text(), page = print.slice(print.indexOf('showGridLines'), print.indexOf('<rowBreaks') + 400);
+const book = await makeExcel(sheet).text(); assert(book.startsWith('PK') && book.includes('>=1+1</t>') && book.includes('A &amp; B') && !/<f>[^<]*1\+1/.test(book));
+// The sheet that prints like the PDF and can be added to. Excel refuses a file with overlapping merged cells or cells out of order.
+const long = { ...sheet, data: { ...sheet.data, discount: 10, tax: 9.5, taxRate: 5, items: [...sheet.data.items, ...Array.from({ length: 40 }, (_, i) => ({ description: 'Item ' + i, note: i % 3 ? '' : 'a\nb\nc', qty: 1, unitPrice: 5, amount: 5 })), { description: 'Off', qty: 3, unitPrice: 5, discount: 2, amount: 13 }] } };
+const print = await makeExcel(long, { bank: { bankHolder: 'SAMPLE', bankAccount: '000011112222' } }).text(), page = print.slice(print.indexOf('showGridLines'), print.indexOf('<tableParts'));
 for (const [, row] of page.matchAll(/<row [^>]*>(.*?)<\/row>/g)) { const cols = [...row.matchAll(/<c r="([A-Z])/g)].map((m) => m[1]); assert.deepStrictEqual(cols, [...new Set(cols)].sort()); }
-const merged = [...page.matchAll(/mergeCell ref="(\w)(\d+):(\w)\2"/g)]; assert(merged.length > 40 && merged.every((m, i) => merged.every((n, k) => k === i || n[2] !== m[2] || n[1] > m[3] || n[3] < m[1])));
-assert(/<rowBreaks count="[23]"/.test(page) && page.includes('>000011112222</t>') && /<v>5<\/v>/.test(page) && page.includes('Sample &amp;&amp; Co'));
+const merged = [...page.matchAll(/mergeCell ref="([A-Z])(\d+):([A-Z])(\d+)"/g)].map((m) => [m[1], +m[2], m[3], +m[4]]);
+assert(merged.length && merged.every((m, i) => merged.every((n, k) => k === i || n[1] > m[3] || n[3] < m[1] || n[0] > m[2] || n[2] < m[0])));
+const [, head, end] = print.match(/displayName="Items" ref="A(\d+):D(\d+)"/).map(Number), formulas = [...page.matchAll(/<c r="D(\d+)"[^>]*><f>(.*?)<\/f><v>(.*?)<\/v>/g)];
+assert.equal(formulas.length, end - head + 3); // every row of the table, the blank one for a new item too, then subtotal, GST and total
+assert(formulas[0][2].includes('*(1-10%)') && formulas[0][3] === '90' && formulas.at(-6)[2].includes('-2,2)') && formulas.at(-4)[3] === '' && formulas.at(-3)[2] === `SUM(D${head + 1}:D${end + 1})` && formulas.at(-2)[2].endsWith('*5%,2)') && /^D\d+\+D\d+\+D\d+$/.test(formulas.at(-1)[2]));
+assert(print.includes('>000011112222</t>') && !formulas.some((f) => f[2].includes('1+1')) && page.includes('Sample &amp;&amp; Co'));
+for (const [, t] of page.matchAll(/<(?:odd|first)(?:Header|Footer)>(.*?)<\//g)) assert(t.replace(/&amp;/g, '&').replace(/&quot;/g, '"').replace(/&#10;/g, '\n').length <= 255);
 
 console.log('invoice email tests ok');

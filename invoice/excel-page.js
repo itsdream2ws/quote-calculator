@@ -1,13 +1,14 @@
-// The invoice as an Excel sheet that looks like the PDF and prints on A4. Excel has no "keep these together", no line spacing, and doesn't
-// make merged cells taller by itself, so every line of text is a row of its own and the page breaks are placed here.
-import { money, fmtDate, isLogo } from './shared.js?v=41';
-import { offText, bankRows, transferText } from './document.js?v=41';
-import { toPaise } from '../supabase/functions/invoice-pay/fees.js?v=41';
+// The invoice as an Excel sheet that prints like the PDF and that can be added to. The items are a real Excel table with one blank row at the
+// end: type in it, or press Tab after the last amount for another row, and the amounts and totals follow. Excel has no line spacing, so each
+// line of a note is a row of its own. The bank details sit to the right and print as the last page, where new items can't cut through them.
+import { money, fmtDate, isLogo } from './shared.js?v=42';
+import { offText, bankRows, transferText } from './document.js?v=42';
+import { toPaise } from '../supabase/functions/invoice-pay/fees.js?v=42';
 
-// Columns A to F in pixels: A and B are the left half, C to F the right half (the width of the total). An item's text runs over A to C.
-export const WIDTHS = [165, 165, 34, 50, 122, 124];
-const HALF = 330, TEXT = 364, FULL = 660, LINE = 21, SMALL = 19.5; // the last two are the height of a line of text, also in pixels
-const PAGE = 973, NEXT = 18; // what fits on a page, with a little to spare, and the extra space at the top from page 2
+// Columns in pixels: A to D are the invoice (description, quantity, price, amount), E a gap, F and G the page with the bank details.
+export const WIDTHS = [372, 44, 118, 126, 24, 165, 495];
+const FULL = 660, LINE = 21, SMALL = 19.5, PAD = 10; // the height of a line of text, of a note, and the space above and below an item
+const PAGE = 973; // what fits on a page, with a little to spare
 
 // How wide each letter from space to ~ is in Arial, in thousandths of the text size.
 const ARIAL = '278 278 355 556 556 889 667 191 333 333 389 584 278 333 278 278 556 556 556 556 556 556 556 556 556 556 278 278 584 584 584 556 1015 667 667 722 722 667 611 778 722 278 500 667 556 833 722 778 667 778 722 667 611 722 667 944 667 667 611 278 278 278 469 556 333 556 556 500 556 556 278 556 556 222 222 500 222 833 556 556 556 556 333 500 278 556 500 722 500 500 500 334 260 334 584'.split(' ').map(Number);
@@ -26,95 +27,6 @@ export function wrap(text, width, size = 14) {
   }
   return out;
 }
-// style: gives the number of a cell style. A row is { h, cells: [[column, value, style, last column if merged]] }.
-function blocks(v, { payUrl, paid, bank, logo }, style, pad) {
-  const d = v.data, inr = d.currency === 'INR', unit = inr ? '₹' : d.currency + ' ', open = !paid && !v.voided_at, list = [];
-  const grey = '#C9CFCE', red = '#9D1D20', dark = '#0F1F1F';
-  // Rupees are grouped as 1,23,456. A minus amount gets its own format, because Excel allows only two conditions.
-  const lakh = inr ? '[>=10000000]"₹"##\\,##\\,##\\,##0.00;[>=100000]"₹"##\\,##\\,##0.00;"₹"#,##0.00' : '"' + unit + '"#,##0.00';
-  const inset = lakh.split(';').map((f) => f + '_0').join(';'); // space at the right, as an indent isn't shown for these everywhere
-  const minus = (n) => '"' + unit + '"#,##0.00;"−' + unit + '"' + (!inr || n < 1e5 ? '#,##0.00' : n < 1e7 ? '##\\,##\\,##0.00' : '##\\,##\\,##\\,##0.00');
-  const lines = (text, o = {}) => wrap(text, FULL).map((t) => ({ h: LINE, cells: [[0, t, style(o), 5]] }));
-  // A long amount gets smaller letters, or Excel shows #### instead of it.
-  const fit = (n, width, size = 14) => Math.floor(Math.min(size, size * (width - 20) / wide(money(toPaise(n), d.currency), size * (size > 14 ? 1.08 : 1))) * 2) / 2;
-
-  // Top: logo, name and address on the left, number and date on the right.
-  const right = [[d.title || 'INVOICE', { size: 24, bold: 1, color: red }, 36], [v.invoice_number, {}, LINE], [fmtDate(d.date), {}, LINE]], left = [];
-  if (d.dueDate && !paid) right.push(['Due ' + fmtDate(d.dueDate), { bold: 1 }, LINE]);
-  if (v.voided_at) right.push(['CANCELLED', { size: 16, bold: 1, color: '#B42318' }, 32]);
-  else if (paid) right.push(['PAID', { size: 16, bold: 1, color: '#176B3A' }, 32], [money(paid.amount, d.currency), {}, LINE], ['on ' + fmtDate(paid.at), {}, LINE]);
-  const top = [];
-  if (logo) { let h = 0; while (h < logo.h + 10) { const r = right.shift(), x = r ? r[2] : logo.h + 10 - h; top.push({ h: x, cells: r ? [[2, r[0], style({ h: 'right', shrink: 1, ...r[1] }), 5]] : [] }); h += x; } }
-  for (const l of wrap(d.company.name, HALF, 21 * 1.08)) left.push([l, { size: 21, bold: 1 }, 32]);
-  for (const l of wrap(d.company.details, HALF)) left.push([l, {}, LINE]);
-  while (left.length || right.length) {
-    const a = left.shift(), b = right.shift();
-    top.push({ h: Math.max(a ? a[2] : 0, b ? b[2] : 0), cells: [...(a ? [[0, a[0], style({ ...a[1] }), 1]] : []), ...(b ? [[2, b[0], style({ h: 'right', shrink: 1, ...b[1] }), 5]] : [])] });
-  }
-  top.push({ h: 20, cells: [[0, '', style({ bottom: '#000000', thick: 1 }), -5]] });
-  list.push({ rows: top });
-  const contact = [d.billTo.details, d.billTo.phone, d.billTo.email].filter(Boolean).join('\n');
-  list.push({ lead: 20, rows: [...lines('Bill to', { bold: 1, color: red }), ...lines(v.client_name, { bold: 1 }), ...(contact ? lines(contact) : [])] });
-
-  // The items. Up to 12 lines of a note stay with the item, and the rest can continue on the next page.
-  const th = (c, t, h) => [c, t, style({ bold: 1, color: '#FFFFFF', fill: dark, h, indent: 1 }), c ? undefined : 2];
-  const heading = { h: 39, cells: [th(0, 'Description'), th(3, 'Qty', 'right'), th(4, 'Price', 'right'), th(5, 'Amount', 'right')] };
-  d.items.forEach((l, i) => {
-    const o = { fill: i % 2 ? '#F4F5F4' : '', edge: grey, indent: 1 }, note = l.note ? wrap(l.note, TEXT - 8, 13) : [], name = wrap(l.description, TEXT - 8);
-    if (l.discount) note.push(offText(l, d.currency));
-    const text = [...name.map((t) => [t, LINE, {}]), ...note.map((t) => [t, SMALL, { size: 13, color: '#555555' }])];
-    text.forEach(([t, h, look], k) => {
-      const first = !k, last = k === text.length - 1, v = first ? (last ? 'center' : 'bottom') : last ? 'top' : 'center';
-      const nums = [[l.qty, 'General'], [l.unitPrice, inset, fit(l.unitPrice, WIDTHS[4])], [l.amount, inset, fit(l.amount, WIDTHS[5])]];
-      const cells = (bottom) => [[0, t, style({ ...o, ...look, v, bottom, left: 1 }), 2], ...nums.map(([n, num, size], c) => [3 + c, first ? Number(n) || 0 : '', style({ ...o, v, bottom, h: 'right', indent: c ? 0 : 1, right: c === 2, ...(first ? { num, size } : {}) })])];
-      const row = { h: h + (first ? pad : 0) + (last ? pad : 0), cells: cells(last ? '#ECEEED' : ''), cut: cells(grey) }, part = k - name.length - 12;
-      if (first || (part >= 0 && part % 3 === 0)) list.push({ rows: [row], table: 1, heading, start: first && !i, lead: first && !i ? 18 : 0 });
-      else list[list.length - 1].rows.push(row);
-    });
-  });
-
-  const sums = [], sum = (k, n, num = lakh) => sums.push({ h: 31, cells: [[2, k, style({ indent: 1 }), 3], [4, n, style({ num, h: 'right', indent: 1, size: fit(n, 246) }), 5]] });
-  if (d.discount || d.tax) sum('Subtotal', d.subtotal);
-  if (d.discount) sum('Discount', -d.discount, minus(d.discount));
-  if (d.tax) sum((d.taxLabel || 'GST') + ' ' + d.taxRate + '%', d.tax);
-  const grand = { size: 17, bold: 1, color: '#FFFFFF', fill: red, indent: 1 };
-  sums.push({ h: 48, cells: [[2, 'Total', style(grand), 3], [4, d.total, style({ ...grand, num: lakh, h: 'right', size: fit(d.total, 246, 17) }), 5]] });
-  const last = list[list.length - 1]; // the last item stays with the total
-  const end = last.rows[last.rows.length - 1]; end.cells = end.cut;
-  last.rows.push({ h: 14, cells: [] }, ...sums);
-
-  const block = (title, text, lead = 18) => text && list.push({ lead, rows: [...lines(title, { bold: 1, color: red }), ...lines(text)] });
-  let lead = 28;
-  if (open && payUrl) { block('Pay by card or online', payUrl + (d.fee && d.fee.cover ? '' : '\nA payment fee may be added. You see it before you pay.'), lead); lead = 18; }
-  const rows = open && bank ? bankRows(v, bank) : [];
-  if (rows.length) {
-    list.push({ lead, rows: [...lines((payUrl ? 'Or pay' : 'Pay') + ' by bank transfer', { bold: 1, color: red }), ...rows.flatMap(([k, t]) => wrap(t, FULL - 165).map((x, i) => ({ h: LINE + 2, cells: [...(i ? [] : [[0, k, style({})]]), [1, x, style({}), 5]] }))), { h: 8, cells: [] }, ...lines(transferText(v))] });
-    lead = 18;
-  }
-  for (const [t, s] of [['Payment details', open ? d.payment : ''], ['Notes', d.notes], ['Terms', d.terms]]) if (s) {
-    const all = lines(s);
-    list.push({ lead, rows: [...lines(t, { bold: 1, color: red }), ...all.splice(0, 20)] }); lead = 18; // long terms can continue on the next page too
-    while (all.length) list.push({ rows: all.splice(0, 5) });
-  }
-  if (!v.voided_at) list.push({ lead: 28, rows: lines('Thank you for booking with us.', { bold: 1 }) });
-  return list;
-}
-
-// Puts the blocks on pages. Gives the rows, and after which row each page ends.
-function pages(list) {
-  const rows = [], breaks = []; let y = 0;
-  for (const b of list) {
-    const lead = b.lead || 0, h = b.rows.reduce((s, r) => s + r.h, 0) + (b.start ? b.heading.h : 0);
-    if (y && y + lead + h > PAGE) {
-      const end = rows[rows.length - 1]; if (end.cut) end.cells = end.cut; // close the table at the bottom of the page
-      breaks.push(rows.length); rows.push({ h: NEXT, cells: [] }); y = NEXT;
-      if (b.table) { rows.push(b.heading); y += b.heading.h; }
-    } else { if (lead) rows.push({ h: lead, cells: [] }); if (b.start) rows.push(b.heading); y += lead + (b.start ? b.heading.h : 0); }
-    for (const r of b.rows) { rows.push(r); y += r.h; }
-  }
-  return { rows, breaks };
-}
-
 // A saved logo is a PNG or a JPG. Its size in pixels is read from the file itself.
 function picture(url) {
   const m = isLogo(url) && /^data:image\/(png|jpeg);base64,(.+)$/i.exec(url); if (!m) return null;
@@ -125,8 +37,83 @@ function picture(url) {
   const k = Math.min(1, 240 / w, 84 / h); return { bytes: b, type: m[1].toLowerCase(), w: Math.round(w * k), h: Math.round(h * k) };
 }
 
-export function invoicePage(v, opts, style) {
-  const logo = picture(opts.logo), make = (pad) => pages(blocks(v, { ...opts, logo }, style, pad)), normal = make(10);
-  const tight = normal.breaks.length ? make(7) : normal; // slightly closer rows, if that saves a page
-  return { ...(tight.breaks.length < normal.breaks.length ? tight : normal), logo };
+const GREY = '#C9CFCE', RED = '#9D1D20', DARK = '#0F1F1F';
+
+// style: gives the number of a cell style. A row is { h, cells: [[column, value, style, last column if merged]] }, where a value is a text,
+// a number, or { f, v }: a formula and what it comes to.
+export function invoicePage(v, { payUrl, paid, bank, logo: saved }, style) {
+  const d = v.data, inr = d.currency === 'INR', unit = inr ? '₹' : d.currency + ' ', open = !paid && !v.voided_at, logo = picture(saved), rows = [];
+  // Rupees are grouped as 1,23,456. A minus amount gets its own format, because Excel allows only two conditions. _0 is a little space at the right.
+  const lakh = inr ? '[>=10000000]"₹"##\\,##\\,##\\,##0.00_0;[>=100000]"₹"##\\,##\\,##0.00_0;"₹"#,##0.00_0' : '"' + unit + '"#,##0.00_0';
+  const minus = (n) => '"' + unit + '"#,##0.00_0;"−' + unit + '"' + (!inr || n < 1e5 ? '#,##0.00_0' : n < 1e7 ? '##\\,##\\,##0.00_0' : '##\\,##\\,##\\,##0.00_0');
+  const red = { bold: 1, color: RED }, lines = (text, o = {}, width = FULL, col = 0) => wrap(text, width).map((t) => [col, t, style(o)]);
+  const add = (h, ...cells) => rows.push({ h, cells }), at = () => rows.length + 1; // at: the number of the next row
+
+  // Above the table every row is one line high, so that the bank details can use the same rows further to the right.
+  const right = [[d.title || 'INVOICE', { size: 24, ...red, v: 'top' }, 1], [v.invoice_number], [fmtDate(d.date)]], left = logo ? [[], [], [], []] : [];
+  if (d.dueDate && !paid) right.push(['Due ' + fmtDate(d.dueDate), { bold: 1 }]);
+  if (v.voided_at) right.push(['CANCELLED', { size: 16, bold: 1, color: '#B42318' }]);
+  else if (paid) right.push(['PAID', { size: 16, bold: 1, color: '#176B3A' }], [money(paid.amount, d.currency)], ['on ' + fmtDate(paid.at)]);
+  for (const t of wrap(d.company.name, 350, 21 * 1.08)) left.push([t, { size: 21, bold: 1, v: 'bottom' }, 1]);
+  for (const t of wrap(d.company.details, 350)) left.push([t]);
+  const spread = (list) => list.flatMap((x) => x[2] ? [x, []] : [x]), a = spread(left), b = spread(right), joined = [];
+  for (let i = 0; i < Math.max(a.length, b.length); i++) add(LINE, ...[[0, a[i], 0], [1, b[i], 3]].filter(([, x]) => x && x[0]).map(([c, [t, o, tall], to]) => {
+    if (tall || c) joined.push([c, i + 1, to, i + (tall ? 2 : 1)]);
+    return [c, t, style({ ...(c ? { h: 'right', shrink: 1 } : {}), ...o })];
+  }));
+  add(LINE, [0, '', style({ bottom: '#000000', thick: 1 }), -3]); add(LINE);
+  const contact = [d.billTo.details, d.billTo.phone, d.billTo.email].filter(Boolean).join('\n');
+  for (const c of [...lines('Bill to', red), ...lines(v.client_name, { bold: 1 }), ...(contact ? lines(contact) : [])]) add(LINE, c);
+
+  const thanks = v.voided_at ? [] : [[], [[5, 'Thank you for booking with us.', style({ bold: 1 })]]], side = [];
+  if (open && payUrl) side.push([], ...lines('Pay by card or online', red, FULL, 5).map((c) => [c]), ...lines(payUrl + (d.fee && d.fee.cover ? '' : '\nA payment fee may be added. You see it before you pay.'), {}, FULL, 5).map((c) => [c]));
+  const account = open && bank ? bankRows(v, bank) : [];
+  if (account.length) side.push([], [[5, (payUrl ? 'Or pay' : 'Pay') + ' by bank transfer', style(red)]], ...account.flatMap(([k, t]) => wrap(t, 495).map((x, i) => [...(i ? [] : [[5, k, style({})]]), [6, x, style({})]])), [], ...lines(transferText(v), {}, FULL, 5).map((c) => [c]));
+  if (side.length) { side.push(...thanks); while (rows.length + 2 < side.length) add(LINE); }
+
+  // The table. The empty row above its headings is repeated with them on every page, as space under the small header.
+  add(LINE); const head = at();
+  add(39, ...['Description', 'Qty', 'Price', 'Amount'].map((t, c) => [c, t, style({ bold: 1, color: '#FFFFFF', fill: DARK, indent: 1, h: c ? 'right' : 'left' })]));
+  side.forEach((cells, i) => rows[i].cells.push(...cells));
+  // No quantity counts as 1, and a row without a price is a line of a note. less: what comes off for the item's own discount.
+  const sumUp = (qty, price, less = '') => 'IF(' + price + '="","",ROUND(IF(' + qty + '="",1,' + qty + ')*' + price + less + ',2))';
+  const row = (t, look, h, v, l) => add(h, [0, t, style({ indent: 1, v, ...look })], [1, l ? Number(l.qty) : '', style({ v, h: 'right', indent: 1 })], [2, l ? Number(l.unitPrice) || 0 : '', style({ v, h: 'right', num: lakh, shrink: 1 })],
+    [3, { f: sumUp('B' + at(), 'C' + at(), l ? l.less : ''), v: l ? Number(l.amount) || 0 : '' }, style({ v, h: 'right', num: lakh, shrink: 1 })]);
+  const blocks = []; // rows that belong on one page: from, to
+  d.items.forEach((l) => {
+    const full = Number(l.qty) * l.unitPrice, off = Math.round((full - l.amount) * 100) / 100, pct = l.discountPercent, note = l.note ? wrap(l.note, 368, 13) : [], name = wrap(l.description, 364), from = at();
+    const less = !off ? '' : pct && Math.abs(Math.round(full * (100 - pct)) / 100 - l.amount) < 0.001 ? '*(1-' + Number(pct) + '%)' : '-' + off;
+    if (l.discount) note.push(offText(l, d.currency));
+    [...name.map((t) => [t, LINE, {}]), ...note.map((t) => [t, SMALL, { size: 13, color: '#555555' }])].forEach(([t, h, look], k, all) => {
+      const last = k === all.length - 1, part = k - name.length - 12;
+      if (k && part >= 0 && part % 3 === 0) blocks.push([at(), 0]); else if (!k) blocks.push([from, 0]);
+      row(t, look, h + (k ? 0 : PAD) + (last ? PAD : 0), k ? (last ? 'top' : 'center') : last ? 'center' : 'bottom', k ? null : { ...l, less });
+      blocks[blocks.length - 1][1] = rows.length;
+    });
+  });
+  row('', { wrap: 1 }, LINE + 2 * PAD, 'center'); const end = rows.length; // the blank row for a new item
+
+  add(14); // part of what is added up, so that a row added at the very end counts too
+  const sum = (k, n, num = lakh, o = {}, h = 31) => { add(h, [1, k, style({ indent: 1, ...o })], [2, '', style(o)], [3, n, style({ num, h: 'right', shrink: 1, ...o })]); return 'D' + rows.length; };
+  const all = 'SUM(D' + (head + 1) + ':D' + rows.length + ')', parts = []; let total = all;
+  if (d.discount || d.tax) {
+    parts.push(sum('Subtotal', { f: all, v: d.subtotal }));
+    if (d.discount) parts.push(sum('Discount', -d.discount, minus(d.discount)));
+    if (d.tax) parts.push(sum((d.taxLabel || 'GST') + ' ' + d.taxRate + '%', { f: 'ROUND((' + parts.join('+') + ')*' + Number(d.taxRate) + '%,2)', v: d.tax }));
+    total = parts.join('+');
+  }
+  sum('Total', { f: total, v: d.total }, lakh, { size: 17, bold: 1, color: '#FFFFFF', fill: RED }, 48);
+  blocks[blocks.length - 1][1] = rows.length; // the last item stays with the total
+  let gap = 28;
+  for (const [t, s] of [['Payment details', open ? d.payment : ''], ['Notes', d.notes], ['Terms', d.terms]]) if (s) { add(gap); gap = 18; for (const c of [...lines(t, red), ...lines(s)]) add(LINE, c); }
+  if (!side.length && thanks.length) { add(28); add(LINE, ...lines('Thank you for booking with us.', { bold: 1 })); }
+
+  // Excel ends a page between any two rows. Only where that would cut through an item, the page is ended earlier.
+  const height = (from, to) => rows.slice(from - 1, to).reduce((s, r) => s + r.h, 0), breaks = []; let y = height(1, head);
+  for (const [from, to] of blocks) {
+    const h = height(from, to);
+    if (y + h > PAGE) { if (to > from) breaks.push(from - 1); y = LINE + 39; }
+    y += h;
+  }
+  return { rows, breaks, logo, joined, head, end, side: side.length, newRow: sumUp('Items[[#This Row],[Qty]]', 'Items[[#This Row],[Price]]') };
 }
