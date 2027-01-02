@@ -1,6 +1,6 @@
-// One invoice as a plain Excel file: a row for each item, then the totals. An .xlsx file is a zip of a few small text files,
+// One invoice as a plain Excel file: the invoice's details once at the top, a row for each item, then the totals. An .xlsx file is a zip of a few small text files,
 // written here directly, so no library is needed.
-const COLUMNS = [['Invoice number', 20], ['Invoice date', 13], ['Due date', 13], ['Client', 24], ['Item', 42], ['Notes', 42], ['Quantity', 10], ['Price', 14], ['Discount %', 11], ['Discount', 14], ['Amount', 14]];
+const COLUMNS = [['Item', 42], ['Notes', 42], ['Quantity', 13], ['Price', 14], ['Discount %', 11], ['Discount', 14], ['Amount', 14]];
 const xml = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])).replace(/[\u0000-\u0008\u000B-\u001F\uFFFE\uFFFF]/g, '');
 const day = (iso) => /^\d{4}-\d{2}-\d{2}$/.test(iso || '') ? { n: Date.parse(iso) / 864e5 + 25569, s: 3 } : ''; // Excel counts days from 1900
 const cash = (n, s = 2) => ({ n: Number(n) || 0, s });
@@ -12,11 +12,14 @@ function cell(v, at) {
     : cell({ t: v, s: 4 }, at);
 }
 
+const TOP_ROWS = 4; // stay in view while scrolling
 export function excelRows(v) {
-  const d = v.data, bold = (t) => ({ t, s: 1 }), total = (name, n, s = 5) => ['', '', '', '', bold(name), '', '', '', '', '', cash(n, s)];
+  const d = v.data, bold = (t) => ({ t, s: 1 }), total = (name, n, s = 5) => [bold(name), '', '', '', '', '', cash(n, s)];
   const unit = d.currency === 'INR' ? '₹' : d.currency;
-  return [COLUMNS.map(([name]) => bold(/^(Price|Discount|Amount)$/.test(name) ? name + ' (' + unit + ')' : name)),
-    ...d.items.map((l) => [v.invoice_number, day(d.date), day(d.dueDate), v.client_name, l.description, l.note, { n: Number(l.qty), s: 0 }, cash(l.unitPrice), l.discountPercent ? { n: l.discountPercent, s: 0 } : '', l.discount ? cash(l.discount) : '', cash(l.amount)]),
+  const top = [['Invoice number', v.invoice_number], ['Client', v.client_name], ['Invoice date', day(d.date)], ['Due date', day(d.dueDate)]].filter(([, value]) => value);
+  return [top.map(([name]) => bold(name)), top.map(([, value]) => value), [], // TOP_ROWS counts these and the headings
+    COLUMNS.map(([name]) => bold(/^(Price|Discount|Amount)$/.test(name) ? name + ' (' + unit + ')' : name)),
+    ...d.items.map((l) => [l.description, l.note, { n: Number(l.qty), s: 0 }, cash(l.unitPrice), l.discountPercent ? { n: l.discountPercent, s: 0 } : '', l.discount ? cash(l.discount) : '', cash(l.amount)]),
     ...(d.discount || d.tax ? [total('Subtotal', d.subtotal)] : []), ...(d.discount ? [total('Discount on the whole invoice', -d.discount, 6)] : []),
     ...(d.tax ? [total((d.taxLabel || 'GST') + ' ' + d.taxRate + '%', d.tax)] : []), total('Total', d.total)];
 }
@@ -36,7 +39,7 @@ export function makeExcel(v) {
     'xl/styles.xml': '<styleSheet xmlns="' + main + '"><numFmts count="2"><numFmt numFmtId="164" formatCode="' + lakh + '"/><numFmt numFmtId="165" formatCode="dd\\ mmm\\ yyyy"/></numFmts><fonts count="2">' + font('') + font('<b/>') + '</fonts>' +
       '<fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills><borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>' +
       '<cellXfs count="7">' + xf(0, 0) + xf(0, 1) + xf(164, 0) + xf(165, 0, ' horizontal="left"') + xf(0, 0, ' wrapText="1"') + xf(164, 1) + xf(4, 1) + '</cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>',
-    'xl/worksheets/sheet1.xml': '<worksheet xmlns="' + main + '"><sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><cols>' + COLUMNS.map(([, w], i) => '<col min="' + (i + 1) + '" max="' + (i + 1) + '" width="' + w + '" customWidth="1"/>').join('') + '</cols><sheetData>' + rows + '</sheetData></worksheet>',
+    'xl/worksheets/sheet1.xml': '<worksheet xmlns="' + main + '"><sheetViews><sheetView workbookViewId="0"><pane ySplit="' + TOP_ROWS + '" topLeftCell="A' + (TOP_ROWS + 1) + '" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><cols>' + COLUMNS.map(([, w], i) => '<col min="' + (i + 1) + '" max="' + (i + 1) + '" width="' + w + '" customWidth="1"/>').join('') + '</cols><sheetData>' + rows + '</sheetData></worksheet>',
   };
   return zip(Object.entries(files).map(([name, text]) => [name, head + text]));
 }
