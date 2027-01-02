@@ -1,7 +1,7 @@
 // One invoice as an Excel file with two sheets: one that prints like the PDF and can be added to (excel-page.js), and a plain list with the
 // invoice's details once at the top, a row for each item, then the totals. An .xlsx file is a zip of a few small text files,
 // written here directly, so no library is needed.
-import { invoicePage, WIDTHS } from './excel-page.js?v=42';
+import { invoicePage, WIDTHS } from './excel-page.js?v=43';
 
 const COLUMNS = [['Item', 42], ['Notes', 42], ['Quantity', 13], ['Price', 14], ['Discount %', 11], ['Discount', 14], ['Amount', 14]];
 const xml = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])).replace(/[\u0000-\u0008\u000B-\u001F\uFFFE\uFFFF]/g, '');
@@ -63,17 +63,19 @@ function tableLook(from, to) {
     xml('AND($A' + from + '&$C' + from + '<>"",' + when[w] + (grey ? ',ISEVEN(COUNT($C$' + from + ':$C' + from + '))' : '') + ')') + '</formula></cfRule>').join('') + '</conditionalFormatting>').join('');
 }
 
-// The sheet that prints like the PDF: A4, small header from page 2, page numbers, and the table's headings on every page.
+const inkOf = (o, name = 'rFont') => (o.bold ? '<b/>' : '') + '<sz val="' + Math.round((o.size || 14) * 1.5) / 2 + '"/><color rgb="FF' + (o.color || '#000000').slice(1) + '"/><' + name + ' val="Arial"/><family val="2"/>'; // sizes in pixels, as in the PDF
+
+// The sheet that prints like the PDF: A4, small header from page 2, page numbers, and the table's headings on every page if the items take more than one.
 function pageXml(v, { rows, breaks, logo, joined, head, end }) {
   const at = (x, y) => String.fromCharCode(65 + x) + y, mark = (s, max) => xml(String(s).replace(/\s+/g, ' ').slice(0, max).replace(/&/g, '&&')), small = '&amp;9&amp;&quot;Arial,Regular&quot;', grey = small + '&amp;KC9CFCE' + '_'.repeat(100);
-  const merges = joined.map(([x, y, x2, y2]) => at(x, y) + ':' + at(x2, y2));
+  const merges = joined.map(([x, y, x2, y2]) => at(x, y) + ':' + at(x2, y2)).concat(rows.flatMap((r, i) => r.cells.filter((c) => c[3] > c[0]).map((c) => at(c[0], i + 1) + ':' + at(c[3], i + 1))));
   const data = rows.map((r, i) => '<row r="' + (i + 1) + '" ht="' + r.h * 0.75 + '" customHeight="1">' + r.cells.map(([x, value, s, to]) => Array.from({ length: (to ? Math.abs(to) : x) - x + 1 }, (_, k) => {
     const c = '<c r="' + at(x + k, i + 1) + '" s="' + s + '"';
-    return value === '' ? c + '/>' : typeof value === 'number' ? c + '><v>' + value + '</v></c>' : value.f ? c + (value.v === '' ? ' t="str"' : '') + '><f>' + xml(value.f) + '</f><v>' + value.v + '</v></c>' : cell({ t: value, s }, at(x, i + 1));
+    return value === '' ? c + '/>' : typeof value === 'number' ? c + '><v>' + value + '</v></c>' : value.f ? c + (value.v === '' ? ' t="str"' : '') + '><f>' + xml(value.f) + '</f><v>' + value.v + '</v></c>' : value.rich ? c + ' t="inlineStr"><is>' + value.rich.map(([t, look]) => '<r><rPr>' + inkOf(look) + '</rPr><t xml:space="preserve">' + xml(t) + '</t></r>').join('') + '</is></c>' : cell({ t: value, s }, at(x, i + 1));
   }).join('')).join('') + '</row>').join('');
   const foot = '&amp;C' + grey + '&#10; &amp;R' + small + '&#10;Page &amp;P of &amp;N';
   return '<sheetViews><sheetView showGridLines="0" tabSelected="1" workbookViewId="0"/></sheetViews><sheetFormatPr defaultRowHeight="15"/><cols>' + WIDTHS.map((w, i) => '<col min="' + (i + 1) + '" max="' + (i + 1) + '" width="' + (w / 7).toFixed(4) + '" customWidth="1"/>').join('') + '</cols><sheetData>' + data + '</sheetData>' +
-    '<mergeCells count="' + merges.length + '">' + merges.map((m) => '<mergeCell ref="' + m + '"/>').join('') + '</mergeCells>' + tableLook(head + 1, end) + '<printOptions horizontalCentered="1"/><pageMargins left="0.5" right="0.5" top="0.6" bottom="0.8" header="0.27" footer="0.36"/><pageSetup paperSize="9" orientation="portrait"/>' +
+    '<mergeCells count="' + merges.length + '">' + merges.map((m) => '<mergeCell ref="' + m + '"/>').join('') + '</mergeCells>' + tableLook(head + 1, end) + '<printOptions horizontalCentered="1"/><pageMargins left="0.5" right="0.5" top="0.55" bottom="0.8" header="0.25" footer="0.36"/><pageSetup paperSize="9" orientation="portrait"/>' +
     '<headerFooter differentFirst="1"><oddHeader>&amp;L' + small + mark(v.data.company.name, 30) + '&amp;C' + '&#10;' + grey + '&amp;R' + small + mark(v.invoice_number, 30) + '</oddHeader><oddFooter>' + foot + '</oddFooter><firstFooter>' + foot + '</firstFooter></headerFooter>' +
     (breaks.length ? '<rowBreaks count="' + breaks.length + '" manualBreakCount="' + breaks.length + '">' + breaks.map((n) => '<brk id="' + n + '" max="16383" man="1"/>').join('') + '</rowBreaks>' : '') +
     '<ignoredErrors><ignoredError sqref="D' + (head + 1) + ':D' + end + '" formula="1" calculatedColumn="1"/></ignoredErrors>' + (logo ? '<drawing r:id="rId2"/>' : '') + '<tableParts count="1"><tablePart r:id="rId1"/></tableParts>';
@@ -89,7 +91,7 @@ export function makeExcel(v, opts = {}) {
     '[Content_Types].xml': '<Types xmlns="' + pack + 'content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/>' + (logo ? '<Default Extension="' + logo.type + '" ContentType="image/' + logo.type + '"/><Override PartName="/xl/drawings/drawing1.xml" ContentType="' + type + 'drawing+xml"/>' : '') +
       [['tables/table1', 'table'], ['sharedStrings', 'sharedStrings'], ['workbook', 'sheet.main'], ['worksheets/sheet1', 'worksheet'], ['worksheets/sheet2', 'worksheet'], ['styles', 'styles']].map(([p, t]) => '<Override PartName="/xl/' + p + '.xml" ContentType="' + type + 'spreadsheetml.' + t + '+xml"/>').join('') + '</Types>',
     '_rels/.rels': links(['officeDocument', 'xl/workbook.xml']),
-    'xl/workbook.xml': '<workbook xmlns="' + main + '" xmlns:r="' + rel + '"><sheets><sheet name="Invoice" sheetId="1" r:id="rId1"/><sheet name="Item list" sheetId="2" r:id="rId2"/></sheets><definedNames><definedName name="_xlnm.Print_Area" localSheetId="0">Invoice!$A$1:$D$' + page.rows.length + (page.side ? ',Invoice!$F$1:$G$' + page.side : '') + '</definedName><definedName name="_xlnm.Print_Titles" localSheetId="0">Invoice!$' + (page.head - 1) + ':$' + page.head + '</definedName></definedNames></workbook>',
+    'xl/workbook.xml': '<workbook xmlns="' + main + '" xmlns:r="' + rel + '"><sheets><sheet name="Invoice" sheetId="1" r:id="rId1"/><sheet name="Item list" sheetId="2" r:id="rId2"/></sheets><definedNames><definedName name="_xlnm.Print_Area" localSheetId="0">Invoice!$A$1:$D$' + page.rows.length + '</definedName><definedName name="_xlnm.Print_Titles" localSheetId="0">Invoice!$' + (page.head - 1) + ':$' + (page.head - (page.repeat ? 0 : 1)) + '</definedName></definedNames></workbook>',
     'xl/_rels/workbook.xml.rels': links(['worksheet', 'worksheets/sheet1.xml'], ['worksheet', 'worksheets/sheet2.xml'], ['styles', 'styles.xml'], ['sharedStrings', 'sharedStrings.xml']),
     'xl/styles.xml': '<styleSheet xmlns="' + main + '">' + styles.text() + '</styleSheet>',
     'xl/worksheets/sheet1.xml': sheet(pageXml(v, page)),

@@ -140,7 +140,7 @@ assert(merged.length && merged.every((m, i) => merged.every((n, k) => k === i ||
 const [, head, end] = print.match(/displayName="Items" ref="A(\d+):D(\d+)"/).map(Number), formulas = [...page.matchAll(/<c r="D(\d+)"[^>]*><f>(.*?)<\/f><v>(.*?)<\/v>/g)];
 assert.equal(formulas.length, end - head + 3); // every row of the table, the blank one for a new item too, then subtotal, GST and total
 assert(formulas[0][2].includes('*(1-10%)') && formulas[0][3] === '90' && formulas.at(-6)[2].includes('-2,2)') && formulas.at(-4)[3] === '' && formulas.at(-3)[2] === `SUM(D${head + 1}:D${end + 1})` && formulas.at(-2)[2].endsWith('*5%,2)') && /^D\d+\+D\d+\+D\d+$/.test(formulas.at(-1)[2]));
-assert(print.includes('>000011112222</t>') && !formulas.some((f) => f[2].includes('1+1')) && page.includes('Sample &amp;&amp; Co'));
+assert(/<r><rPr>[^\n]*?<t xml:space="preserve">000011112222<\/t>/.test(print) && !formulas.some((f) => f[2].includes('1+1')) && page.includes('Sample &amp;&amp; Co'));
 for (const [, t] of page.matchAll(/<(?:odd|first)(?:Header|Footer)>(.*?)<\//g)) assert(t.replace(/&amp;/g, '&').replace(/&quot;/g, '"').replace(/&#10;/g, '\n').length <= 255);
 
 console.log('invoice email tests ok');
