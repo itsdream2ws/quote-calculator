@@ -1,11 +1,11 @@
 // The invoice as an Excel sheet that prints like the PDF and that can be added to. Sizes are the PDF's, in pixels (styles.css, .doc). The
 // column widths and line breaks come from the PDF's own layout (measure in document.js). Every line of text is a row of its own, because Excel
 // has no line spacing, and each page of the PDF ends with a page break. Amounts and totals are formulas.
-import { money, fmtDate, isLogo } from './shared.js?v=44';
-import { offText, bankRows, transferText, TOP, BOTTOM } from './document.js?v=44';
-import { toPaise } from '../supabase/functions/invoice-pay/fees.js?v=44';
+import { money, fmtDate, isLogo } from './shared.js?v=45';
+import { offText, bankRows, transferText, TOP, BOTTOM } from './document.js?v=45';
+import { toPaise } from '../supabase/functions/invoice-pay/fees.js?v=45';
 
-const FULL = 690, SIDE = 52, EDGE = 30, PAGE = 1123, SUMS = 330; // the text's width, the space beside and above it, the printer's top margin, a page's height, the width of the total
+const FULL = 690, SIDE = 52, EDGE = 30, PAGE = 1123, SUMS = 330, SPARE = 7; // the text's width, the space beside and above it, the printer's top margin, a page's height, the width of the total, ready rows for more items (Excel folds 7 deep)
 
 // How wide each letter from space to ~ is in Arial, in thousandths of the text size.
 const ARIAL = '278 278 355 556 556 889 667 191 333 333 389 584 278 333 278 278 556 556 556 556 556 556 556 556 556 556 278 278 584 584 584 556 1015 667 667 722 722 667 611 778 722 278 500 667 556 833 722 778 667 778 722 667 611 722 667 944 667 667 611 278 278 278 469 556 333 556 556 500 556 556 278 556 556 222 222 500 222 833 556 556 556 556 333 500 278 556 500 722 500 500 500 334 260 334 584'.split(' ').map(Number);
@@ -95,6 +95,11 @@ function layout(v, { payUrl, paid, bank, logo, cols, label, left: leftWidth, lin
     if (i === d.items.length - 1 && parts.length === 1) blocks[blocks.length - 1].last = 1;
   });
 
+  // Empty rows for more items, folded under the last one, each under the one before it: the + at the left in Excel opens the next. Folded rows
+  // don't print, so until then the sheet is the same as the PDF.
+  const spare = (n) => ({ h: 22 + 2 * pad, fold: n, folds: n < SPARE, cells: [cell(0, table[1], '', { indent: 1, shrink: 1 }), cell(table[1], table[2], '', { h: 'right', num: 'General_0' }),
+    cell(table[2], table[3], '', { h: 'right', num: lakh, shrink: 1 }), cell(table[3], FULL, { f: sumUp(''), v: '' }, { h: 'right', num: lakh, shrink: 1 })] });
+
   const from = FULL - SUMS, mid = edges.find((e) => e >= from + 90 && e < FULL - 60) || table[3], refs = [], sums = [], where = {};
   const sum = (key, k, n, num = lakh, o = {}, h = 31) => sums.push({ h, key, cells: [cell(from, mid, k, { indent: 1, shrink: 1, ...o }), cell(mid, FULL, n, { num, h: 'right', shrink: 1, ...o })] });
   const V = letter(mid), all = () => 'SUM(' + F + where.head + ':' + F + where.gap + ')', total = () => refs.length ? refs.map((k) => V + where[k]).join('+') : all(); // the gap row counts too, so that a row added at the very end is in it
@@ -136,10 +141,11 @@ function layout(v, { payUrl, paid, bank, logo, cols, label, left: leftWidth, lin
       if (b !== blocks[i] || height(b.rows) < PAGE - TOP - BOTTOM) continue;
       if (y + 21 > PAGE - BOTTOM) newPage();
     }
+    if (b.table && !blocks[i + 1].table) { rows[rows.length - 1].folds = 1; for (let n = 1; n <= SPARE; n++) rows.push(spare(n)); part[1] = rows.length; }
   });
   rows.forEach((r, i) => { for (const c of r.cells) if (c[2] && c[2].f) c[2] = { f: c[2].f(i + 1), v: c[2].v }; });
   // Whole points, which Excel on a Mac rounds to, without the rounding adding up.
-  let sumH = 0, done = 0; for (const r of rows) { sumH += r.h * 0.75; r.pt = Math.round(sumH) - done; done += r.pt; }
+  let sumH = 0, done = 0; for (const r of rows) { if (r.fold) { r.pt = Math.round(r.h * 0.75); continue; } sumH += r.h * 0.75; r.pt = Math.round(sumH) - done; done += r.pt; }
   return { rows, breaks, joined, parts, widths: edges.slice(1).map((e, i) => e - edges[i]), price: E, last: end };
 }
 
