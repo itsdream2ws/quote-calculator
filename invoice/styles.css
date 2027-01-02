@@ -69,7 +69,7 @@ dialog { width: min(560px, calc(100vw - 24px)); max-height: calc(100dvh - 24px);
 @media (max-width: 380px) { .two { grid-template-columns: 1fr; } .card { padding: 14px; } }
 
 /* The invoice as a document: always the same size, whatever the screen */
-.doc { position: absolute; left: -10000px; top: 0; width: 794px; min-height: 1122px; padding: 52px; background: #fff; color: #0b1414; font: 14px/1.5 Invoice, system-ui, sans-serif; font-kerning: none; font-variant-ligatures: none; -webkit-text-size-adjust: none; text-size-adjust: none; }
+.doc { position: absolute; left: -10000px; top: 0; width: 794px; min-height: 1122px; padding: 52px; background: #fff; color: #000; font: 14px/1.5 Invoice, system-ui, sans-serif; font-kerning: none; font-variant-ligatures: none; -webkit-text-size-adjust: none; text-size-adjust: none; }
 .doc p { margin: 2px 0 0; overflow-wrap: anywhere; } .doc img { max-width: 240px; max-height: 84px; margin-bottom: 10px; display: block; } .doc h1 { font-size: 21px; }
 .d-top { display: flex; justify-content: space-between; gap: 30px; padding-bottom: 20px; margin-bottom: 20px; border-bottom: 2px solid #0f1f1f; } .d-meta { text-align: right; flex: none; } .d-meta h2 { font-size: 24px; margin: 0; color: #9d1d20; } .d-meta strong { display: inline-block; margin-top: 8px; color: #b42318; font-size: 16px; } .d-meta .ok { color: #176b3a; }
 .d-block { margin-bottom: 18px; } .d-block > b { color: #9d1d20; } .d-block a { color: #9d1d20; }
