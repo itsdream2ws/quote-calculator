@@ -2,6 +2,7 @@
 import assert from 'node:assert';
 import { readFileSync } from 'node:fs';
 import { answerTo, fileType, findReplies, hasFile, idFor, replyText } from '../supabase/functions/invoice-email/replies.js';
+import { excelRows, makeExcel } from '../invoice/excel.js';
 import { createHandler, notSent } from '../supabase/functions/invoice-email/handler.js';
 
 const ID = (n) => '11111111-1111-4111-8111-' + String(n).padStart(12, '0'), PDF = Buffer.from('%PDF-1.7 test').toString('base64');
@@ -119,6 +120,13 @@ assert(hasFile([leaf('TEXT', 'PLAIN', 9), leaf('IMAGE', 'JPEG', 90000, 'inline')
 // the app's version is the same in every place it's written, or open pages would never update
 const file = (f) => readFileSync(new URL('../invoice/' + f, import.meta.url), 'utf8'), V = JSON.parse(file('version.json')).version;
 assert(file('sw.js').includes("'invoices-v" + V + "'"));
-for (const [f, n] of [['index.html', 6], ['app.js', 3], ['document.js', 2]]) assert.deepStrictEqual([...file(f).matchAll(/\?v=(\d+)['"]/g)].map((m) => Number(m[1])), Array(n).fill(V), f);
+for (const [f, n] of [['index.html', 6], ['app.js', 4], ['document.js', 2]]) assert.deepStrictEqual([...file(f).matchAll(/\?v=(\d+)['"]/g)].map((m) => Number(m[1])), Array(n).fill(V), f);
 assert(!/from '[^']+\.js'/.test(file('app.js') + file('document.js')));
+// The Excel file: a row per item, empty cells where there is no note or discount, and text that can't turn into a formula.
+const sheet = { invoice_number: 'INV-1', client_name: 'A & B', data: { date: '2027-01-02', currency: 'INR', subtotal: 110, discount: 10, total: 100, items: [{ description: '=1+1', note: 'n', qty: 2, unitPrice: 50, discount: 10, discountPercent: 10, amount: 90 }, { description: 'Visa', qty: 1, unitPrice: 20, amount: 20 }] } };
+const plain = excelRows(sheet).map((r) => r.map((c) => c == null ? '' : typeof c === 'object' ? c.t ?? c.n : c));
+assert.deepStrictEqual(plain.slice(1, 3), [['INV-1', 46389, '', 'A & B', '=1+1', 'n', 2, 50, 10, 10, 90], ['INV-1', 46389, '', 'A & B', 'Visa', '', 1, 20, '', '', 20]]);
+assert.deepStrictEqual(plain.slice(3).map((r) => [r[4], r[10]]), [['Subtotal', 110], ['Discount on the whole invoice', -10], ['Total', 100]]);
+const book = await makeExcel(sheet).text(); assert(book.startsWith('PK') && book.includes('>=1+1</t>') && book.includes('A &amp; B') && !book.includes('<f>'));
+
 console.log('invoice email tests ok');

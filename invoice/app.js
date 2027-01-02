@@ -2,9 +2,10 @@
 // Data lives in Supabase (tables invoices, invoice_settings, invoice_payments).
 // Two kinds of login: the admin does everything; staff make and email invoices. Hiding buttons here is only
 // for tidiness: the database refuses the rest (supabase/invoice-payments.sql).
-import { toPaise, costRate, priceWithFee, received } from '../supabase/functions/invoice-pay/fees.js?v=30';
-import { callServer, esc, br, money, fmtDate, isLogo, EMAIL_URL, clean, cleanAll } from './shared.js?v=30';
-import { makeInvoice, offText, loadPdf, deliver, download, canShare } from './document.js?v=30';
+import { toPaise, costRate, priceWithFee, received } from '../supabase/functions/invoice-pay/fees.js?v=31';
+import { callServer, esc, br, money, fmtDate, isLogo, EMAIL_URL, clean, cleanAll } from './shared.js?v=31';
+import { makeExcel } from './excel.js?v=31';
+import { makeInvoice, fileName, offText, loadPdf, deliver, download, canShare } from './document.js?v=31';
 
 const $ = (id) => document.getElementById(id);
 const cfg = window.QC_CONFIG;
@@ -316,7 +317,7 @@ function openDetail(id) {
       '<div class="acts">' + (mailable ? '<button class="btn primary" data-act="mail">Email invoice</button>' : '<button class="btn primary" data-act="pdf">Download PDF</button>') + (linkWorks() ? '<button class="btn" data-act="share">Share payment link</button>' +
       '<a class="btn" target="_blank" rel="noopener" href="https://wa.me/' + phone + '?text=' + encodeURIComponent(text) + '">Send on WhatsApp</a>' : '') +
       (CARDS ? '<a class="btn" target="_blank" rel="noopener" href="' + esc(payUrl(v)) + '">See what the client sees</a>' : '') + '</div>' : '') +
-    '<div class="acts">' + (canPay && !mailable ? '' : '<button class="btn" data-act="pdf">PDF</button>') + '<button class="btn" data-act="png">Image (PNG)</button><button class="btn" data-act="copy">Copy as new</button>' +
+    '<div class="acts">' + (canPay && !mailable ? '' : '<button class="btn" data-act="pdf">PDF</button>') + '<button class="btn" data-act="png">Image (PNG)</button><button class="btn" data-act="xlsx">Excel</button><button class="btn" data-act="copy">Copy as new</button>' +
     (s === 'Unpaid' ? '<button class="btn" data-act="bankpaid">Mark as paid</button>' : v.bank_paid_at ? (mailable ? '<button class="btn" data-act="paidmail">' + (lastEmail(v.id, 'paid') ? 'Send payment email again' : 'Send payment email') + '</button>' : '') + (admin ? '<button class="btn danger" data-act="bankundo">Undo paid</button>' : '') : '') +
     (s === 'Unpaid' && inr ? '<button class="btn" data-act="edit">Edit</button>' : '') +
     (admin && s === 'Unpaid' ? '<button class="btn danger" data-act="void">Cancel invoice</button>' : '') + (lastEmail(v.id) && !lastEmail(v.id).bounced_at && !lastReply(v.id) ? '<button class="btn" data-act="write">Write to client</button>' : '') + '</div><p class="msg" id="dMsg" role="status"></p>';
@@ -644,6 +645,7 @@ dlg.addEventListener('click', async (e) => {
       await deliver(await makePdf(v, act, wantsLink()));
       say('dMsg', '');
     }
+    if (act === 'xlsx') { const x = makeExcel(v); await deliver(new File([x], fileName(v, act), { type: x.type })); }
     if (act === 'bankundo') {
       const m = lastEmail(v.id, 'paid');
       if (!confirm('Undo the paid mark on ' + v.invoice_number + '? It goes back to unpaid, and the undo is recorded.' + (m && !m.bounced_at ? ' The payment email sent to ' + m.to_email + ' can\'t be taken back.' : ''))) return;
