@@ -1,6 +1,6 @@
 // The invoice as a page: PDF or PNG.
-import { esc, br, money, fmtDate, isLogo } from './shared.js?v=27';
-import { toPaise } from '../supabase/functions/invoice-pay/fees.js?v=27';
+import { esc, br, money, fmtDate, isLogo } from './shared.js?v=28';
+import { toPaise } from '../supabase/functions/invoice-pay/fees.js?v=28';
 
 // Under an item that has its own discount. The item's amount already has it taken off.
 export const offText = (l, currency) => 'Discount' + (l.discountPercent ? ' ' + l.discountPercent + '%' : '') + ': −' + money(toPaise(l.discount), currency);
@@ -15,7 +15,7 @@ function html(v, { logo, payUrl, paid, bank }) {
     '<div class="d-meta"><h2>' + esc(d.title || 'INVOICE') + '</h2><p>' + esc(v.invoice_number) + '<br>' + esc(fmtDate(d.date)) + (d.dueDate && !paid ? '<br><b>Due ' + esc(fmtDate(d.dueDate)) + '</b>' : '') + '</p>' + (v.voided_at ? '<strong>CANCELLED</strong>' : paid ? '<strong class="ok">PAID</strong><p>' + money(paid.amount, d.currency) + '<br>on ' + esc(fmtDate(paid.at)) + '</p>' : '') + '</div></div>' +
     '<div class="d-block"><b>Bill to</b><p><strong>' + esc(v.client_name) + '</strong>' + (contact ? '<br>' + br(contact) : '') + '</p></div>' +
     '<table class="d-items"><thead><tr><th>Description</th><th>Qty</th><th>Price</th><th>Amount</th></tr></thead><tbody>' +
-    d.items.map((l) => '<tr class="keep"><td>' + br(l.description) + (l.discount ? '<div class="d-off">' + esc(offText(l, d.currency)) + '</div>' : '') + '</td><td>' + esc(l.qty) + '</td><td>' + m(l.unitPrice) + '</td><td>' + m(l.amount) + '</td></tr>').join('') + '</tbody></table>' +
+    d.items.map((l) => '<tr class="keep"><td>' + br(l.description) + (l.note ? '<div class="d-off">' + br(l.note) + '</div>' : '') + (l.discount ? '<div class="d-off">' + esc(offText(l, d.currency)) + '</div>' : '') + '</td><td>' + esc(l.qty) + '</td><td>' + m(l.unitPrice) + '</td><td>' + m(l.amount) + '</td></tr>').join('') + '</tbody></table>' +
     '<table class="d-sums keep">' + (d.discount || d.tax ? sum('Subtotal', m(d.subtotal)) : '') + (d.discount ? sum('Discount', '−' + m(d.discount)) : '') +
     (d.tax ? sum(esc(d.taxLabel || 'GST') + ' ' + esc(d.taxRate) + '%', m(d.tax)) : '') + sum('Total', m(d.total), 'grand') + '</table>' +
     (open && payUrl ? '<div class="d-block keep"><b>Pay by card or online</b><p><a data-pay>' + esc(payUrl) + '</a>' + (d.fee && d.fee.cover ? '' : '<br>A payment fee may be added. You see it before you pay.') + '</p></div>' : '') +
