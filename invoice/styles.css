@@ -75,7 +75,8 @@ dialog { width: min(560px, calc(100vw - 24px)); max-height: calc(100dvh - 24px);
 .d-block { margin-bottom: 18px; } .d-block > b { color: #9d1d20; } .d-block a { color: #9d1d20; }
 .d-bank { border-collapse: collapse; margin-top: 4px; } .d-bank td { padding: 1px 22px 1px 0; vertical-align: top; } .d-bank td:first-child { color: #1f2d2d; white-space: nowrap; } .d-bank td:last-child { overflow-wrap: anywhere; } .doc .d-after { margin-top: 10px; } .doc .d-end { margin-top: 28px; font-weight: 700; }
 .d-items { width: 100%; border-collapse: separate; border-spacing: 0; } .d-items th { text-align: left; padding: 9px 10px; background: #0f1f1f; color: #fff; } .d-items td { padding: 10px; border-bottom: 1px solid #e2e4e3; vertical-align: top; } .d-items td:first-child { overflow-wrap: anywhere; } .d-items :is(th, td):not(:first-child) { text-align: right; white-space: nowrap; }
-.d-items :is(th, td) { border-right: 1px solid #c9cfce; } .d-items :is(th, td):first-child { border-left: 1px solid #c9cfce; } .d-items td { border-bottom-color: #c9cfce; } .d-items th { border-color: #0f1f1f; }
+.d-items td { border-bottom-color: #eceeed; } .d-items .even td { background: #f4f5f4; } .d-items :is(tr:last-child, .cut) td { border-bottom-color: #c9cfce; }
+.d-items td:first-child { border-left: 1px solid #c9cfce; } .d-items td:last-child { border-right: 1px solid #c9cfce; } .d-items th:first-child { border-left: 1px solid #0f1f1f; } .d-items th:last-child { border-right: 1px solid #0f1f1f; }
 .d-note { margin-top: 3px; font-size: 13px; }
 .d-name { font-weight: 600; } .d-off { color: #1f2d2d; font-size: 14px; }
 .d-sums { width: 330px; margin: 14px 0 28px auto; border-collapse: collapse; } .d-sums td { padding: 5px 10px; } .d-sums td:last-child { text-align: right; } .d-sums .grand td { padding: 11px 10px; background: #9d1d20; color: #fff; font-size: 17px; font-weight: 700; }

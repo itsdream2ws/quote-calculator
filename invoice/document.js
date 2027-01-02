@@ -1,6 +1,6 @@
 // The invoice as a page: PDF or PNG.
-import { esc, br, money, fmtDate, isLogo } from './shared.js?v=31';
-import { toPaise } from '../supabase/functions/invoice-pay/fees.js?v=31';
+import { esc, br, money, fmtDate, isLogo } from './shared.js?v=32';
+import { toPaise } from '../supabase/functions/invoice-pay/fees.js?v=32';
 
 // Under an item that has its own discount. The item's amount already has it taken off.
 export const offText = (l, currency) => 'Discount' + (l.discountPercent ? ' ' + l.discountPercent + '%' : '') + ': −' + money(toPaise(l.discount), currency);
@@ -155,7 +155,7 @@ export async function makeInvoice(v, kind, opts) {
           const gap = (page + 1) * pageH + MARGIN - y;
           if (k.tagName === 'TR' && k.previousElementSibling) { // the column headings again, at the top of the new page
             const s = document.createElement('tr'); s.innerHTML = '<td colspan="4" style="border:0;padding:0;height:' + gap + 'px"></td>';
-            k.before(s, k.closest('table').tHead.rows[0].cloneNode(true));
+            k.previousElementSibling.classList.add('cut'); k.before(s, k.closest('table').tHead.rows[0].cloneNode(true));
           } else if (k.tagName === 'TR') { const t = k.closest('table'); t.style.marginTop = gap + r.top - t.getBoundingClientRect().top + 'px'; } // no headings alone at the bottom of a page
           else k.style.marginTop = gap + (parseFloat(getComputedStyle(k).marginTop) || 0) + 'px';
         }
