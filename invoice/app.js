@@ -2,10 +2,10 @@
 // Data lives in Supabase (tables invoices, invoice_settings, invoice_payments).
 // Two kinds of login: the admin does everything; staff make and email invoices. Hiding buttons here is only
 // for tidiness: the database refuses the rest (supabase/invoice-payments.sql).
-import { toPaise, costRate, priceWithFee, received } from '../supabase/functions/invoice-pay/fees.js?v=40';
-import { callServer, esc, br, money, fmtDate, isLogo, EMAIL_URL, clean, cleanAll } from './shared.js?v=40';
-import { makeExcel } from './excel.js?v=40';
-import { makeInvoice, fileName, offText, loadPdf, deliver, download, canShare } from './document.js?v=40';
+import { toPaise, costRate, priceWithFee, received } from '../supabase/functions/invoice-pay/fees.js?v=41';
+import { callServer, esc, br, money, fmtDate, isLogo, EMAIL_URL, clean, cleanAll } from './shared.js?v=41';
+import { makeExcel } from './excel.js?v=41';
+import { makeInvoice, fileName, offText, loadPdf, deliver, download, canShare } from './document.js?v=41';
 
 const $ = (id) => document.getElementById(id);
 const cfg = window.QC_CONFIG;
@@ -589,10 +589,8 @@ function openWrite(v, a) {
 // What a paid invoice says: how much, and when.
 const paidFor = (v) => { const p = paidOf(v)[0];
   return p ? { amount: p.total_paise, at: p.paid_at } : v.bank_paid_at ? { amount: toPaise(v.total), at: v.bank_paid_at } : null; };
-const makePdf = async (v, kind, link) => {
-  const unpaid = statusOf(v) === 'Unpaid', owner = await ownerOf(v);
-  return makeInvoice(v, kind, { logo: owner.logo, payUrl: link && unpaid && v.data.currency === 'INR' ? payUrl(v) : '', paid: paidFor(v), bank: bankReady(profile) ? profile : null });
-};
+const extras = async (v, link) => ({ logo: (await ownerOf(v)).logo, payUrl: link && statusOf(v) === 'Unpaid' && v.data.currency === 'INR' ? payUrl(v) : '', paid: paidFor(v), bank: bankReady(profile) ? profile : null });
+const makePdf = async (v, kind, link) => makeInvoice(v, kind, await extras(v, link));
 
 // The prices typed by staff, if the invoice still matches them. Otherwise the prices on the invoice, as they are.
 function typedPrices(v) {
@@ -645,7 +643,7 @@ dlg.addEventListener('click', async (e) => {
       await deliver(await makePdf(v, act, wantsLink()));
       say('dMsg', '');
     }
-    if (act === 'xlsx') { const x = makeExcel(v); await deliver(new File([x], fileName(v, act), { type: x.type })); }
+    if (act === 'xlsx') { const x = makeExcel(v, await extras(v, wantsLink())); await deliver(new File([x], fileName(v, act), { type: x.type })); }
     if (act === 'bankundo') {
       const m = lastEmail(v.id, 'paid');
       if (!confirm('Undo the paid mark on ' + v.invoice_number + '? It goes back to unpaid, and the undo is recorded.' + (m && !m.bounced_at ? ' The payment email sent to ' + m.to_email + ' can\'t be taken back.' : ''))) return;

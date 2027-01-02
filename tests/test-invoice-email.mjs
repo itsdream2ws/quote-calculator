@@ -2,7 +2,8 @@
 import assert from 'node:assert';
 import { readFileSync } from 'node:fs';
 import { answerTo, fileType, findReplies, hasFile, idFor, replyText } from '../supabase/functions/invoice-email/replies.js';
-import { excelRows, makeExcel } from '../invoice/excel.js';
+globalThis.window = { QC_CONFIG: {} };
+const { excelRows, makeExcel } = await import('../invoice/excel.js');
 import { createHandler, notSent } from '../supabase/functions/invoice-email/handler.js';
 
 const ID = (n) => '11111111-1111-4111-8111-' + String(n).padStart(12, '0'), PDF = Buffer.from('%PDF-1.7 test').toString('base64');
@@ -120,15 +121,21 @@ assert(hasFile([leaf('TEXT', 'PLAIN', 9), leaf('IMAGE', 'JPEG', 90000, 'inline')
 // the app's version is the same in every place it's written, or open pages would never update
 const file = (f) => readFileSync(new URL('../invoice/' + f, import.meta.url), 'utf8'), V = JSON.parse(file('version.json')).version;
 assert(file('sw.js').includes("'invoices-v" + V + "'"));
-for (const [f, n] of [['index.html', 6], ['app.js', 4], ['document.js', 2]]) assert.deepStrictEqual([...file(f).matchAll(/\?v=(\d+)['"]/g)].map((m) => Number(m[1])), Array(n).fill(V), f);
-assert(!/from '[^']+\.js'/.test(file('app.js') + file('document.js')));
+for (const [f, n] of [['index.html', 6], ['app.js', 4], ['document.js', 2], ['excel.js', 1], ['excel-page.js', 3]]) assert.deepStrictEqual([...file(f).matchAll(/\?v=(\d+)['"]/g)].map((m) => Number(m[1])), Array(n).fill(V), f);
+assert(!/from '[^']+\.js'/.test(['app.js', 'document.js', 'excel.js', 'excel-page.js'].map(file).join('')));
 // The Excel file: the invoice's details once at the top, a row per item, empty cells where there is no note or discount, and text that can't turn into a formula.
-const sheet = { invoice_number: 'INV-1', client_name: 'A & B', data: { date: '2027-01-02', currency: 'INR', subtotal: 110, discount: 10, total: 100, items: [{ description: '=1+1', note: 'n', qty: 2, unitPrice: 50, discount: 10, discountPercent: 10, amount: 90 }, { description: 'Visa', qty: 1, unitPrice: 20, amount: 20 }] } };
+const sheet = { invoice_number: 'INV-1', client_name: 'A & B', data: { date: '2027-01-02', company: { name: 'Sample & Co' }, billTo: {}, currency: 'INR', subtotal: 110, discount: 10, total: 100, items: [{ description: '=1+1', note: 'n', qty: 2, unitPrice: 50, discount: 10, discountPercent: 10, amount: 90 }, { description: 'Visa', qty: 1, unitPrice: 20, amount: 20 }] } };
 const plain = excelRows(sheet).map((r) => r.map((c) => c == null ? '' : typeof c === 'object' ? c.t ?? c.n : c));
 assert.deepStrictEqual(plain.slice(0, 3), [['Invoice number', 'Client', 'Invoice date'], ['INV-1', 'A & B', 46389], []]); // no due date, so no column for it
 assert.deepStrictEqual(excelRows({ ...sheet, data: { ...sheet.data, dueDate: '2027-01-09' } })[1][3].n, 46396); assert.equal(plain[3][0], 'Item');
 assert.deepStrictEqual(plain.slice(4, 6), [['=1+1', 'n', 2, 50, 10, 10, 90], ['Visa', '', 1, 20, '', '', 20]]);
 assert.deepStrictEqual(plain.slice(6).map((r) => [r[0], r[6]]), [['Subtotal', 110], ['Discount on the whole invoice', -10], ['Total', 100]]);
 const book = await makeExcel(sheet).text(); assert(book.startsWith('PK') && book.includes('>=1+1</t>') && book.includes('A &amp; B') && !book.includes('<f>'));
+// The sheet that prints like the PDF. Excel refuses a file with overlapping merged cells or cells out of order, and amounts must stay numbers.
+const long = { ...sheet, data: { ...sheet.data, items: Array.from({ length: 40 }, (_, i) => ({ description: 'Item ' + i, note: i % 3 ? '' : 'a\nb\nc', qty: 1, unitPrice: 5, amount: 5 })) } };
+const print = await makeExcel(long, { bank: { bankHolder: 'SAMPLE', bankAccount: '000011112222' } }).text(), page = print.slice(print.indexOf('showGridLines'), print.indexOf('<rowBreaks') + 400);
+for (const [, row] of page.matchAll(/<row [^>]*>(.*?)<\/row>/g)) { const cols = [...row.matchAll(/<c r="([A-Z])/g)].map((m) => m[1]); assert.deepStrictEqual(cols, [...new Set(cols)].sort()); }
+const merged = [...page.matchAll(/mergeCell ref="(\w)(\d+):(\w)\2"/g)]; assert(merged.length > 40 && merged.every((m, i) => merged.every((n, k) => k === i || n[2] !== m[2] || n[1] > m[3] || n[3] < m[1])));
+assert(/<rowBreaks count="[23]"/.test(page) && page.includes('>000011112222</t>') && /<v>5<\/v>/.test(page) && page.includes('Sample &amp;&amp; Co'));
 
 console.log('invoice email tests ok');
