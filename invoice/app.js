@@ -2,9 +2,9 @@
 // Data lives in Supabase (tables invoices, invoice_settings, invoice_payments).
 // Two kinds of login: the admin does everything; staff make and email invoices. Hiding buttons here is only
 // for tidiness: the database refuses the rest (supabase/invoice-payments.sql).
-import { toPaise, costRate, priceWithFee, received } from '../supabase/functions/invoice-pay/fees.js?v=26';
-import { callServer, esc, money, fmtDate, isLogo, EMAIL_URL, clean, cleanAll } from './shared.js?v=26';
-import { makeInvoice, offText, loadPdf, deliver, download, canShare } from './document.js?v=26';
+import { toPaise, costRate, priceWithFee, received } from '../supabase/functions/invoice-pay/fees.js?v=27';
+import { callServer, esc, money, fmtDate, isLogo, EMAIL_URL, clean, cleanAll } from './shared.js?v=27';
+import { makeInvoice, offText, loadPdf, deliver, download, canShare } from './document.js?v=27';
 
 const $ = (id) => document.getElementById(id);
 const cfg = window.QC_CONFIG;
@@ -93,7 +93,9 @@ function renderItems() {
     '<div class="off">' + (l.off == null ? '<button class="link" data-off="add">Add a discount</button>' :
       '<label>Discount on this item<input data-f="off" type="number" inputmode="decimal" min="0" step="any" value="' + esc(l.off) + '"></label>' +
       '<select aria-label="Discount in rupees or percent" data-f="offIn"><option value="inr">₹</option><option value="pct"' + (l.offIn === 'pct' ? ' selected' : '') + '>%</option></select>' +
-      '<button class="link" data-off="remove">Remove discount</button>') + '</div></div>').join('');
+      '<button class="link" data-off="remove">Remove discount</button>') +
+      (draft.items.length > 1 ? '<span class="move">' + [[-1, '↑', 'up'], [1, '↓', 'down']].map(([by, arrow, way]) => '<button data-move="' + by + '" aria-label="Move item ' + (i + 1) + ' ' + way + '"' + (draft.items[i + by] ? '' : ' disabled') + '>' + arrow + '</button>').join('') + '</span>' : '') +
+      '</div></div>').join('');
 }
 function renderSums() {
   say('saveMsg', '');
@@ -111,6 +113,13 @@ $('items').addEventListener('input', (e) => {
   box.querySelector('output').textContent = money(lineAmount(l, draft)); keepDraft(); renderSums();
 });
 $('items').addEventListener('click', (e) => {
+  const mv = e.target.closest('[data-move]');
+  if (mv) {
+    const i = Number(mv.closest('.item').dataset.i), to = i + Number(mv.dataset.move), list = draft.items;
+    [list[i], list[to]] = [list[to], list[i]]; keepDraft(); renderItems(); renderSums(); clearErrors();
+    const box = $('items').children[to]; // stay on the item that moved, so it can be pressed again
+    return (box.querySelector('[data-move="' + mv.dataset.move + '"]:not([disabled])') || box.querySelector('[data-move]:not([disabled])')).focus();
+  }
   const o = e.target.closest('[data-off]');
   if (o) {
     const i = o.closest('.item').dataset.i, add = o.dataset.off === 'add';
