@@ -3,7 +3,7 @@ import assert from 'node:assert';
 import { readFileSync } from 'node:fs';
 import { answerTo, fileType, findReplies, hasFile, idFor, replyText } from '../supabase/functions/invoice-email/replies.js';
 globalThis.window = { QC_CONFIG: {} };
-const { excelRows, makeExcel } = await import('../invoice/excel.js');
+const { makeExcel } = await import('../invoice/excel.js');
 import { createHandler, notSent } from '../supabase/functions/invoice-email/handler.js';
 
 const ID = (n) => '11111111-1111-4111-8111-' + String(n).padStart(12, '0'), PDF = Buffer.from('%PDF-1.7 test').toString('base64');
@@ -123,24 +123,24 @@ const file = (f) => readFileSync(new URL('../invoice/' + f, import.meta.url), 'u
 assert(file('sw.js').includes("'invoices-v" + V + "'"));
 for (const [f, n] of [['index.html', 6], ['app.js', 4], ['document.js', 2], ['excel.js', 1], ['excel-page.js', 3]]) assert.deepStrictEqual([...file(f).matchAll(/\?v=(\d+)['"]/g)].map((m) => Number(m[1])), Array(n).fill(V), f);
 assert(!/from '[^']+\.js'/.test(['app.js', 'document.js', 'excel.js', 'excel-page.js'].map(file).join('')));
-// The Excel file: the invoice's details once at the top, a row per item, empty cells where there is no note or discount, and text that can't turn into a formula.
+// The Excel file: one sheet that prints like the PDF, with text that can't turn into a formula.
 const sheet = { invoice_number: 'INV-1', client_name: 'A & B', data: { date: '2027-01-02', company: { name: 'Sample & Co' }, billTo: {}, currency: 'INR', subtotal: 110, discount: 10, total: 100, items: [{ description: '=1+1', note: 'n', qty: 2, unitPrice: 50, discount: 10, discountPercent: 10, amount: 90 }, { description: 'Visa', qty: 1, unitPrice: 20, amount: 20 }] } };
-const plain = excelRows(sheet).map((r) => r.map((c) => c == null ? '' : typeof c === 'object' ? c.t ?? c.n : c));
-assert.deepStrictEqual(plain.slice(0, 3), [['Invoice number', 'Client', 'Invoice date'], ['INV-1', 'A & B', 46389], []]); // no due date, so no column for it
-assert.deepStrictEqual(excelRows({ ...sheet, data: { ...sheet.data, dueDate: '2027-01-09' } })[1][3].n, 46396); assert.equal(plain[3][0], 'Item');
-assert.deepStrictEqual(plain.slice(4, 6), [['=1+1', 'n', 2, 50, 10, 10, 90], ['Visa', '', 1, 20, '', '', 20]]);
-assert.deepStrictEqual(plain.slice(6).map((r) => [r[0], r[6]]), [['Subtotal', 110], ['Discount on the whole invoice', -10], ['Total', 100]]);
 const book = await makeExcel(sheet).text(); assert(book.startsWith('PK') && book.includes('>=1+1</t>') && book.includes('A &amp; B') && !/<f>[^<]*1\+1/.test(book));
-// The sheet that prints like the PDF and can be added to. Excel refuses a file with overlapping merged cells or cells out of order.
+// Excel refuses a file with overlapping merged cells or cells out of order.
 const long = { ...sheet, data: { ...sheet.data, discount: 10, tax: 9.5, taxRate: 5, items: [...sheet.data.items, ...Array.from({ length: 40 }, (_, i) => ({ description: 'Item ' + i, note: i % 3 ? '' : 'a\nb\nc', qty: 1, unitPrice: 5, amount: 5 })), { description: 'Off', qty: 3, unitPrice: 5, discount: 2, amount: 13 }] } };
-const print = await makeExcel(long, { bank: { bankHolder: 'SAMPLE', bankAccount: '000011112222' } }).text(), page = print.slice(print.indexOf('showGridLines'), print.indexOf('<tableParts'));
+const print = await makeExcel(long, { bank: { bankHolder: 'SAMPLE', bankAccount: '000011112222' } }).text(), page = print.slice(print.indexOf('showGridLines'), print.indexOf('</worksheet>'));
 for (const [, row] of page.matchAll(/<row [^>]*>(.*?)<\/row>/g)) { const cols = [...row.matchAll(/<c r="([A-Z])/g)].map((m) => m[1]); assert.deepStrictEqual(cols, [...new Set(cols)].sort()); }
 const merged = [...page.matchAll(/mergeCell ref="([A-Z])(\d+):([A-Z])(\d+)"/g)].map((m) => [m[1], +m[2], m[3], +m[4]]);
 assert(merged.length && merged.every((m, i) => merged.every((n, k) => k === i || n[1] > m[3] || n[3] < m[1] || n[0] > m[2] || n[2] < m[0])));
-const [, head, end] = print.match(/displayName="Items" ref="A(\d+):D(\d+)"/).map(Number), formulas = [...page.matchAll(/<c r="D(\d+)"[^>]*><f>(.*?)<\/f><v>(.*?)<\/v>/g)];
-assert.equal(formulas.length, end - head + 3); // every row of the table, the blank one for a new item too, then subtotal, GST and total
-assert(formulas[0][2].includes('*(1-10%)') && formulas[0][3] === '90' && formulas.at(-6)[2].includes('-2,2)') && formulas.at(-4)[3] === '' && formulas.at(-3)[2] === `SUM(D${head + 1}:D${end + 1})` && formulas.at(-2)[2].endsWith('*5%,2)') && /^D\d+\+D\d+\+D\d+$/.test(formulas.at(-1)[2]));
-assert(/<r><rPr>[^\n]*?<t xml:space="preserve">000011112222<\/t>/.test(print) && !formulas.some((f) => f[2].includes('1+1')) && page.includes('Sample &amp;&amp; Co'));
-for (const [, t] of page.matchAll(/<(?:odd|first)(?:Header|Footer)>(.*?)<\//g)) assert(t.replace(/&amp;/g, '&').replace(/&quot;/g, '"').replace(/&#10;/g, '\n').length <= 255);
+const formulas = [...page.matchAll(/<c r="([A-Z])(\d+)"[^>]*><f>(.*?)<\/f><v>(.*?)<\/v>/g)];
+assert.equal(formulas.length, long.data.items.length + 3); // an amount for each item, then subtotal, GST and total
+assert(formulas[0][3].includes('*(1-10%)') && formulas[0][4] === '90' && formulas.at(-4)[3].includes('-2,2)') && /^SUM\([A-Z]\d+:[A-Z]\d+\)$/.test(formulas.at(-3)[3]) && formulas.at(-2)[3].endsWith('*5%,2)') && /^[A-Z]\d+\+[A-Z]\d+\+[A-Z]\d+$/.test(formulas.at(-1)[3]));
+const [from, to] = formulas.at(-3)[3].match(/\d+/g).map(Number), rows = formulas.slice(0, -3).map((f) => +f[2]); assert(from < rows[0] && to > rows.at(-1)); // also counts an item added at the very end
+assert(page.includes('>000011112222</t>') && !formulas.some((f) => f[3].includes('1+1')) && !print.includes('Item list'));
+// Each page fits on A4 between its margins, in the whole points that Excel on a Mac rounds to, and the columns leave room for a wider drawing.
+const points = [...page.matchAll(/<row [^>]*ht="([\d.]+)"/g)].map((m) => +m[1]), cuts = [0, ...[...page.matchAll(/<brk id="(\d+)"/g)].map((m) => +m[1]), points.length], margin = (k) => +page.match(new RegExp(' ' + k + '="([\\d.]+)"'))[1] * 72;
+assert(cuts.length > 2 && points.every(Number.isInteger) && cuts.slice(1).every((c, i) => points.slice(cuts[i], c).reduce((a, h) => a + h, 0) < 841 - margin('top') - margin('bottom') - 8));
+assert([...page.matchAll(/<col [^>]*width="([\d.]+)"/g)].reduce((a, m) => a + m[1] * 6, 0) * 1.06 < 595 - margin('left') - margin('right'));
+for (const [, t] of page.matchAll(/<oddFooter>(.*?)<\//g)) assert(t.replace(/&amp;/g, '&').replace(/&quot;/g, '"').replace(/&#10;/g, '\n').length <= 255);
 
 console.log('invoice email tests ok');

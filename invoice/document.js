@@ -1,6 +1,6 @@
 // The invoice as a page: PDF or PNG.
-import { esc, br, money, fmtDate, isLogo } from './shared.js?v=43';
-import { toPaise } from '../supabase/functions/invoice-pay/fees.js?v=43';
+import { esc, br, money, fmtDate, isLogo } from './shared.js?v=44';
+import { toPaise } from '../supabase/functions/invoice-pay/fees.js?v=44';
 
 // Under an item that has its own discount. The item's amount already has it taken off.
 export const offText = (l, currency) => 'Discount' + (l.discountPercent ? ' ' + l.discountPercent + '%' : '') + ': −' + money(toPaise(l.discount), currency);
@@ -53,7 +53,7 @@ export const loadPdf = () => ready || (ready = (async () => {
 })().catch(() => { ready = null; throw new Error('No connection. Check the internet and try again.'); }));
 
 const FAMILY = 'Invoice, system-ui, sans-serif'; // the others only for letters the invoice font doesn't have
-const TOP = 84, BOTTOM = 76;                     // space kept free on each page for the small header (from page 2) and footer
+export const TOP = 84, BOTTOM = 76;                     // space kept free on each page for the small header (from page 2) and footer
 
 // Reads the laid-out page as a list of things to draw: boxes, pictures and lines of text, in page pixels.
 function read(el) {
@@ -208,6 +208,30 @@ export async function makeInvoice(v, kind, opts) {
     const blob = kind === 'png' ? await drawPicture(items, W, el.offsetHeight) : drawPdf(items, fonts, W, pageH, { title: 'Invoice ' + v.invoice_number, payUrl: opts.payUrl });
     return new File([blob], fileName(v, kind), { type: blob.type });
   } finally { el.remove(); }
+}
+
+// What the Excel invoice copies from the PDF's layout: the widths of the table's columns, and where each text breaks into lines.
+export async function measure(v, opts) {
+  await loadPdf();
+  const el = document.createElement('div'); el.className = 'doc'; el.innerHTML = html(v, opts); document.body.appendChild(el);
+  const width = (q) => { const e = el.querySelector(q); return e ? e.getBoundingClientRect().width : 0; };
+  const found = { cols: [1, 2, 3, 4].map((n) => width('.d-items th:nth-child(' + n + ')')), label: width('.d-bank td') || 181, left: 660 - width('.d-meta') }; el.remove();
+  const lines = (text, room, size = 14, bold) => {
+    const box = document.createElement('div'), range = document.createRange(), out = [];
+    box.className = 'doc'; box.style.cssText = 'padding:0;min-height:0;overflow-wrap:anywhere;width:' + room + 'px;font-size:' + size + 'px;font-weight:' + (bold ? 700 : 400); document.body.appendChild(box);
+    for (const para of String(text || '').split('\n')) {
+      box.textContent = para; let line = '', y = null;
+      for (let i = 0; i < para.length; i++) {
+        range.setStart(box.firstChild, i); range.setEnd(box.firstChild, i + 1); const r = range.getClientRects()[0];
+        if (r && r.width && y !== null && r.top > y + 3) { out.push(line.trimEnd()); line = ''; }
+        if (r && r.width) y = r.top;
+        line += para[i];
+      }
+      out.push(line.trimEnd());
+    }
+    box.remove(); return out;
+  };
+  return { ...found, lines };
 }
 
 export const canShare = (file) => matchMedia('(pointer: coarse)').matches && !!navigator.canShare && navigator.canShare({ files: [file] });
