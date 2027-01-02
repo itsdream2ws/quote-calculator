@@ -1,7 +1,7 @@
-// One invoice as an Excel file with two sheets: one that looks and prints like the PDF (excel-page.js), and a plain list with the
+// One invoice as an Excel file with two sheets: one that prints like the PDF and can be added to (excel-page.js), and a plain list with the
 // invoice's details once at the top, a row for each item, then the totals. An .xlsx file is a zip of a few small text files,
 // written here directly, so no library is needed.
-import { invoicePage, WIDTHS } from './excel-page.js?v=41';
+import { invoicePage, WIDTHS } from './excel-page.js?v=42';
 
 const COLUMNS = [['Item', 42], ['Notes', 42], ['Quantity', 13], ['Price', 14], ['Discount %', 11], ['Discount', 14], ['Amount', 14]];
 const xml = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])).replace(/[\u0000-\u0008\u000B-\u001F\uFFFE\uFFFF]/g, '');
@@ -40,26 +40,43 @@ function styleBook(currency) {
   // The printed page's styles: sizes in pixels, as in the PDF.
   const page = (o) => {
     const side = (name, c, thick) => c ? '<' + name + ' style="' + (thick ? 'medium' : 'thin') + '">' + rgb(c) + '</' + name + '>' : '<' + name + '/>';
-    const border = o.bottom || o.left || o.right ? add(borders, '<border>' + side('left', o.left && o.edge) + side('right', o.right && o.edge) + '<top/>' + side('bottom', o.bottom, o.thick) + '<diagonal/></border>') : 0;
+    const border = o.bottom ? add(borders, '<border><left/><right/><top/>' + side('bottom', o.bottom, o.thick) + '<diagonal/></border>') : 0;
     return xf(format(o.num), font(o.bold, '<sz val="' + (o.size || 14) * 0.75 + '"/>' + rgb(o.color || '#000000') + '<name val="Arial"/><family val="2"/>'),
-      ' horizontal="' + (o.h || 'left') + '" vertical="' + (o.v || 'center') + '"' + (o.indent ? ' indent="1"' : '') + (o.shrink ? ' shrinkToFit="1"' : ''), o.fill ? add(fills, '<fill><patternFill patternType="solid"><fgColor rgb="FF' + o.fill.slice(1) + '"/><bgColor indexed="64"/></patternFill></fill>') : 0, border);
+      ' horizontal="' + (o.h || 'left') + '" vertical="' + (o.v || 'center') + '"' + (o.indent ? ' indent="1"' : '') + (o.shrink ? ' shrinkToFit="1"' : '') + (o.wrap ? ' wrapText="1"' : ''), o.fill ? add(fills, '<fill><patternFill patternType="solid"><fgColor rgb="FF' + o.fill.slice(1) + '"/><bgColor indexed="64"/></patternFill></fill>') : 0, border);
   };
   const group = (name, list) => '<' + name + ' count="' + list.length + '">' + list.join('') + '</' + name + '>';
   return { page, text: () => group('numFmts', formats.map((f, i) => '<numFmt numFmtId="' + (164 + i) + '" formatCode="' + f + '"/>')) + group('fonts', fonts) + group('fills', fills) + group('borders', borders) +
-    '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>' + group('cellXfs', xfs) + '<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>' };
+    '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>' + group('cellXfs', xfs) + '<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>' + group('dxfs', DXFS) };
 }
 
-// The sheet that prints like the PDF: every row with its own height, A4, fixed page breaks, small header and page numbers.
-function pageXml(v, { rows, breaks, logo }) {
-  const at = (x, y) => String.fromCharCode(65 + x) + (y + 1), merges = [], mark = (s) => xml(String(s).replace(/&/g, '&&').replace(/\n/g, ' ').slice(0, 90)), small = '&amp;9&amp;&quot;Arial,Regular&quot;';
-  const data = rows.map((r, y) => '<row r="' + (y + 1) + '" ht="' + r.h * 0.75 + '" customHeight="1">' + r.cells.map(([x, value, s, to]) => {
-    const end = to == null ? x : Math.abs(to); if (to > x) merges.push(at(x, y) + ':' + at(end, y)); // every cell of a merged range has the style, or its border and colour stop halfway
-    return Array.from({ length: end - x + 1 }, (_, i) => i || value === '' ? '<c r="' + at(x + i, y) + '" s="' + s + '"/>' : typeof value === 'number' ? '<c r="' + at(x, y) + '" s="' + s + '"><v>' + value + '</v></c>' : cell({ t: value, s }, at(x, y))).join('');
-  }).join('') + '</row>').join('');
+// The table's look goes by what is in a row, so that a new row gets it by itself: light grey for every second item, a line under each item
+// and a darker one under the last. Each look has everything in it, because not every program combines several that apply to one cell.
+const sideLine = (name, c) => c ? '<' + name + ' style="thin"><color rgb="FF' + c + '"/></' + name + '>' : '';
+const LOOKS = []; // [columns, condition, number of the look]
+const DXFS = ['A', 'B', 'D'].flatMap((col) => ['last', 'item', 'filled'].flatMap((when) => [1, 0].map((grey) => {
+  LOOKS.push([col, when, grey]);
+  return '<dxf>' + (grey ? '<fill><patternFill patternType="solid"><fgColor rgb="FFF4F5F4"/><bgColor rgb="FFF4F5F4"/></patternFill></fill>' : '') + '<border>' + sideLine('left', col === 'A' && 'C9CFCE') + sideLine('right', col === 'D' && 'C9CFCE') + sideLine('bottom', { last: 'C9CFCE', item: 'ECEEED' }[when]) + '</border></dxf>';
+})));
+function tableLook(from, to) {
+  const next = from + 1, when = { last: '$A' + next + '&$C' + next + '=""', item: '$C' + next + '<>""', filled: 'TRUE' };
+  return ['A', 'B', 'D'].map((col) => '<conditionalFormatting sqref="' + col + from + ':' + (col === 'B' ? 'C' : col) + to + '">' + LOOKS.map(([c, w, grey], i) => c !== col ? '' : '<cfRule type="expression" dxfId="' + i + '" priority="' + (i + 1) + '" stopIfTrue="1"><formula>' +
+    xml('AND($A' + from + '&$C' + from + '<>"",' + when[w] + (grey ? ',ISEVEN(COUNT($C$' + from + ':$C' + from + '))' : '') + ')') + '</formula></cfRule>').join('') + '</conditionalFormatting>').join('');
+}
+
+// The sheet that prints like the PDF: A4, small header from page 2, page numbers, and the table's headings on every page.
+function pageXml(v, { rows, breaks, logo, joined, head, end }) {
+  const at = (x, y) => String.fromCharCode(65 + x) + y, mark = (s, max) => xml(String(s).replace(/\s+/g, ' ').slice(0, max).replace(/&/g, '&&')), small = '&amp;9&amp;&quot;Arial,Regular&quot;', grey = small + '&amp;KC9CFCE' + '_'.repeat(100);
+  const merges = joined.map(([x, y, x2, y2]) => at(x, y) + ':' + at(x2, y2));
+  const data = rows.map((r, i) => '<row r="' + (i + 1) + '" ht="' + r.h * 0.75 + '" customHeight="1">' + r.cells.map(([x, value, s, to]) => Array.from({ length: (to ? Math.abs(to) : x) - x + 1 }, (_, k) => {
+    const c = '<c r="' + at(x + k, i + 1) + '" s="' + s + '"';
+    return value === '' ? c + '/>' : typeof value === 'number' ? c + '><v>' + value + '</v></c>' : value.f ? c + (value.v === '' ? ' t="str"' : '') + '><f>' + xml(value.f) + '</f><v>' + value.v + '</v></c>' : cell({ t: value, s }, at(x, i + 1));
+  }).join('')).join('') + '</row>').join('');
+  const foot = '&amp;C' + grey + '&#10; &amp;R' + small + '&#10;Page &amp;P of &amp;N';
   return '<sheetViews><sheetView showGridLines="0" tabSelected="1" workbookViewId="0"/></sheetViews><sheetFormatPr defaultRowHeight="15"/><cols>' + WIDTHS.map((w, i) => '<col min="' + (i + 1) + '" max="' + (i + 1) + '" width="' + (w / 7).toFixed(4) + '" customWidth="1"/>').join('') + '</cols><sheetData>' + data + '</sheetData>' +
-    '<mergeCells count="' + merges.length + '">' + merges.map((m) => '<mergeCell ref="' + m + '"/>').join('') + '</mergeCells><printOptions horizontalCentered="1"/><pageMargins left="0.5" right="0.5" top="0.6" bottom="0.8" header="0.38" footer="0.4"/><pageSetup paperSize="9" orientation="portrait"/>' +
-    '<headerFooter differentFirst="1"><oddHeader>&amp;L' + small + mark(v.data.company.name) + '&amp;R' + small + mark(v.invoice_number) + '</oddHeader><oddFooter>&amp;R' + small + 'Page &amp;P of &amp;N</oddFooter><firstFooter>&amp;R' + small + 'Page &amp;P of &amp;N</firstFooter></headerFooter>' +
-    (breaks.length ? '<rowBreaks count="' + breaks.length + '" manualBreakCount="' + breaks.length + '">' + breaks.map((n) => '<brk id="' + n + '" max="16383" man="1"/>').join('') + '</rowBreaks>' : '') + (logo ? '<drawing r:id="rId1"/>' : '');
+    '<mergeCells count="' + merges.length + '">' + merges.map((m) => '<mergeCell ref="' + m + '"/>').join('') + '</mergeCells>' + tableLook(head + 1, end) + '<printOptions horizontalCentered="1"/><pageMargins left="0.5" right="0.5" top="0.6" bottom="0.8" header="0.27" footer="0.36"/><pageSetup paperSize="9" orientation="portrait"/>' +
+    '<headerFooter differentFirst="1"><oddHeader>&amp;L' + small + mark(v.data.company.name, 30) + '&amp;C' + '&#10;' + grey + '&amp;R' + small + mark(v.invoice_number, 30) + '</oddHeader><oddFooter>' + foot + '</oddFooter><firstFooter>' + foot + '</firstFooter></headerFooter>' +
+    (breaks.length ? '<rowBreaks count="' + breaks.length + '" manualBreakCount="' + breaks.length + '">' + breaks.map((n) => '<brk id="' + n + '" max="16383" man="1"/>').join('') + '</rowBreaks>' : '') +
+    '<ignoredErrors><ignoredError sqref="D' + (head + 1) + ':D' + end + '" formula="1" calculatedColumn="1"/></ignoredErrors>' + (logo ? '<drawing r:id="rId2"/>' : '') + '<tableParts count="1"><tablePart r:id="rId1"/></tableParts>';
 }
 
 export function makeExcel(v, opts = {}) {
@@ -70,19 +87,24 @@ export function makeExcel(v, opts = {}) {
   const links = (...list) => '<Relationships xmlns="' + pack + 'relationships">' + list.map(([kind, target], i) => '<Relationship Id="rId' + (i + 1) + '" Type="' + rel + '/' + kind + '" Target="' + target + '"/>').join('') + '</Relationships>';
   const files = {
     '[Content_Types].xml': '<Types xmlns="' + pack + 'content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/>' + (logo ? '<Default Extension="' + logo.type + '" ContentType="image/' + logo.type + '"/><Override PartName="/xl/drawings/drawing1.xml" ContentType="' + type + 'drawing+xml"/>' : '') +
-      [['workbook', 'sheet.main'], ['worksheets/sheet1', 'worksheet'], ['worksheets/sheet2', 'worksheet'], ['styles', 'styles']].map(([p, t]) => '<Override PartName="/xl/' + p + '.xml" ContentType="' + type + 'spreadsheetml.' + t + '+xml"/>').join('') + '</Types>',
+      [['tables/table1', 'table'], ['sharedStrings', 'sharedStrings'], ['workbook', 'sheet.main'], ['worksheets/sheet1', 'worksheet'], ['worksheets/sheet2', 'worksheet'], ['styles', 'styles']].map(([p, t]) => '<Override PartName="/xl/' + p + '.xml" ContentType="' + type + 'spreadsheetml.' + t + '+xml"/>').join('') + '</Types>',
     '_rels/.rels': links(['officeDocument', 'xl/workbook.xml']),
-    'xl/workbook.xml': '<workbook xmlns="' + main + '" xmlns:r="' + rel + '"><sheets><sheet name="Invoice" sheetId="1" r:id="rId1"/><sheet name="Item list" sheetId="2" r:id="rId2"/></sheets><definedNames><definedName name="_xlnm.Print_Area" localSheetId="0">Invoice!$A$1:$F$' + page.rows.length + '</definedName></definedNames></workbook>',
-    'xl/_rels/workbook.xml.rels': links(['worksheet', 'worksheets/sheet1.xml'], ['worksheet', 'worksheets/sheet2.xml'], ['styles', 'styles.xml']),
+    'xl/workbook.xml': '<workbook xmlns="' + main + '" xmlns:r="' + rel + '"><sheets><sheet name="Invoice" sheetId="1" r:id="rId1"/><sheet name="Item list" sheetId="2" r:id="rId2"/></sheets><definedNames><definedName name="_xlnm.Print_Area" localSheetId="0">Invoice!$A$1:$D$' + page.rows.length + (page.side ? ',Invoice!$F$1:$G$' + page.side : '') + '</definedName><definedName name="_xlnm.Print_Titles" localSheetId="0">Invoice!$' + (page.head - 1) + ':$' + page.head + '</definedName></definedNames></workbook>',
+    'xl/_rels/workbook.xml.rels': links(['worksheet', 'worksheets/sheet1.xml'], ['worksheet', 'worksheets/sheet2.xml'], ['styles', 'styles.xml'], ['sharedStrings', 'sharedStrings.xml']),
     'xl/styles.xml': '<styleSheet xmlns="' + main + '">' + styles.text() + '</styleSheet>',
     'xl/worksheets/sheet1.xml': sheet(pageXml(v, page)),
     'xl/worksheets/sheet2.xml': sheet('<sheetPr><pageSetUpPr fitToPage="1"/></sheetPr><sheetViews><sheetView workbookViewId="0"><pane ySplit="' + TOP_ROWS + '" topLeftCell="A' + (TOP_ROWS + 1) + '" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><cols>' + COLUMNS.map(([, w], i) => '<col min="' + (i + 1) + '" max="' + (i + 1) + '" width="' + w + '" customWidth="1"/>').join('') + '</cols><sheetData>' + rows + '</sheetData><pageMargins left="0.4" right="0.4" top="0.6" bottom="0.6" header="0.3" footer="0.3"/><pageSetup paperSize="9" orientation="landscape" fitToHeight="0"/>'),
+    'xl/tables/table1.xml': '<table xmlns="' + main + '" id="1" name="Items" displayName="Items" ref="A' + page.head + ':D' + page.end + '" totalsRowShown="0"><tableColumns count="4"><tableColumn id="1" name="Description"/><tableColumn id="2" name="Qty"/><tableColumn id="3" name="Price"/><tableColumn id="4" name="Amount"><calculatedColumnFormula>' + xml(page.newRow) + '</calculatedColumnFormula></tableColumn></tableColumns></table>',
+    'xl/worksheets/_rels/sheet1.xml.rels': links(['table', '../tables/table1.xml'], ...(logo ? [['drawing', '../drawings/drawing1.xml']] : [])),
     ...(logo && {
-      'xl/worksheets/_rels/sheet1.xml.rels': links(['drawing', '../drawings/drawing1.xml']), 'xl/drawings/_rels/drawing1.xml.rels': links(['image', '../media/logo.' + logo.type]), ['xl/media/logo.' + logo.type]: logo.bytes,
+      'xl/drawings/_rels/drawing1.xml.rels': links(['image', '../media/logo.' + logo.type]), ['xl/media/logo.' + logo.type]: logo.bytes,
       'xl/drawings/drawing1.xml': '<xdr:wsDr xmlns:xdr="' + art + 'spreadsheetDrawing" xmlns:a="' + art + 'main"><xdr:oneCellAnchor><xdr:from><xdr:col>0</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>0</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:from><xdr:ext cx="' + logo.w * 9525 + '" cy="' + logo.h * 9525 + '"/>' +
         '<xdr:pic><xdr:nvPicPr><xdr:cNvPr id="2" name="Logo" descr="Logo"/><xdr:cNvPicPr><a:picLocks noChangeAspect="1"/></xdr:cNvPicPr></xdr:nvPicPr><xdr:blipFill><a:blip xmlns:r="' + rel + '" r:embed="rId1"/><a:stretch><a:fillRect/></a:stretch></xdr:blipFill><xdr:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="' + logo.w * 9525 + '" cy="' + logo.h * 9525 + '"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></xdr:spPr></xdr:pic><xdr:clientData/></xdr:oneCellAnchor></xdr:wsDr>',
     }),
   };
+  const texts = []; // a table's headings have to be in the workbook's shared list of texts
+  for (const n of [1, 2]) files['xl/worksheets/sheet' + n + '.xml'] = files['xl/worksheets/sheet' + n + '.xml'].replace(/ t="inlineStr"><is>(.*?)<\/is>/gs, (_, t) => ' t="s"><v>' + (texts.push(t) - 1) + '</v>');
+  files['xl/sharedStrings.xml'] = '<sst xmlns="' + main + '" count="' + texts.length + '" uniqueCount="' + texts.length + '">' + texts.map((t) => '<si>' + t + '</si>').join('') + '</sst>';
   return zip(Object.entries(files).map(([name, x]) => [name, typeof x === 'string' ? head + x : x]));
 }
 
