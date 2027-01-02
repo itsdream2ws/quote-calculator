@@ -1,7 +1,7 @@
 // Lets phones and laptops install the app, and opens it when the connection is poor.
 // Files with ?v= and the libraries come from this device at once, and are fetched again in the background. The page itself is
 // always asked for first, past the browser's own 10 minute copy, so a new version shows straight away. Invoices are never stored here.
-const CACHE = 'invoices-v28';
+const CACHE = 'invoices-v29';
 self.addEventListener('install', () => self.skipWaiting());
 // Copies of the app from before version 14 couldn't update themselves, so any that are still open are reloaded once.
 self.addEventListener('activate', (e) => e.waitUntil((async () => {
