@@ -1,6 +1,6 @@
 // The invoice as a page: PDF or PNG.
-import { esc, br, money, fmtDate, isLogo } from './shared.js?v=36';
-import { toPaise } from '../supabase/functions/invoice-pay/fees.js?v=36';
+import { esc, br, money, fmtDate, isLogo } from './shared.js?v=37';
+import { toPaise } from '../supabase/functions/invoice-pay/fees.js?v=37';
 
 // Under an item that has its own discount. The item's amount already has it taken off.
 export const offText = (l, currency) => 'Discount' + (l.discountPercent ? ' ' + l.discountPercent + '%' : '') + ': −' + money(toPaise(l.discount), currency);
@@ -15,7 +15,7 @@ function html(v, { logo, payUrl, paid, bank }) {
     '<div class="d-meta"><h2>' + esc(d.title || 'INVOICE') + '</h2><p>' + esc(v.invoice_number) + '<br>' + esc(fmtDate(d.date)) + (d.dueDate && !paid ? '<br><b>Due ' + esc(fmtDate(d.dueDate)) + '</b>' : '') + '</p>' + (v.voided_at ? '<strong>CANCELLED</strong>' : paid ? '<strong class="ok">PAID</strong><p>' + money(paid.amount, d.currency) + '<br>on ' + esc(fmtDate(paid.at)) + '</p>' : '') + '</div></div>' +
     '<div class="d-block"><b>Bill to</b><p><strong>' + esc(v.client_name) + '</strong>' + (contact ? '<br>' + br(contact) : '') + '</p></div>' +
     '<table class="d-items"><thead><tr><th>Description</th><th>Qty</th><th>Price</th><th>Amount</th></tr></thead><tbody>' +
-    d.items.map((l, i) => '<tr class="keep' + (i % 2 ? ' even' : '') + '"><td><span class="d-name">' + br(l.description) + '</span>' + (l.note ? '<div class="d-off d-note">' + br(l.note) + '</div>' : '') + (l.discount ? '<div class="d-off">' + esc(offText(l, d.currency)) + '</div>' : '') + '</td><td>' + esc(l.qty) + '</td><td>' + m(l.unitPrice) + '</td><td>' + m(l.amount) + '</td></tr>').join('') + '</tbody></table>' +
+    d.items.map((l, i) => '<tr class="keep' + (i % 2 ? ' even' : '') + '"><td>' + br(l.description) + (l.note ? '<div class="d-off d-note">' + br(l.note) + '</div>' : '') + (l.discount ? '<div class="d-off">' + esc(offText(l, d.currency)) + '</div>' : '') + '</td><td>' + esc(l.qty) + '</td><td>' + m(l.unitPrice) + '</td><td>' + m(l.amount) + '</td></tr>').join('') + '</tbody></table>' +
     '<table class="d-sums keep">' + (d.discount || d.tax ? sum('Subtotal', m(d.subtotal)) : '') + (d.discount ? sum('Discount', '−' + m(d.discount)) : '') +
     (d.tax ? sum(esc(d.taxLabel || 'GST') + ' ' + esc(d.taxRate) + '%', m(d.tax)) : '') + sum('Total', m(d.total), 'grand') + '</table>' +
     (open && payUrl ? '<div class="d-block keep"><b>Pay by card or online</b><p><a data-pay>' + esc(payUrl) + '</a>' + (d.fee && d.fee.cover ? '' : '<br>A payment fee may be added. You see it before you pay.') + '</p></div>' : '') +
@@ -29,7 +29,7 @@ const V = new URL(import.meta.url).search;
 let ready = null;
 export const loadPdf = () => ready || (ready = (async () => {
   const script = new Promise((done, no) => { const s = document.createElement('script'); s.src = '../vendor/jspdf.umd.min.js'; s.onload = done; s.onerror = no; document.head.append(s); });
-  const fonts = await Promise.all([['regular', 400], ['semibold', 600], ['bold', 700]].map(async ([name, weight]) => {
+  const fonts = await Promise.all([['regular', 400], ['bold', 700]].map(async ([name, weight]) => {
     const r = await fetch('../vendor/invoice-' + name + '.ttf' + V); if (!r.ok) throw new Error('font');
     const bytes = await r.arrayBuffer(), face = new FontFace('Invoice', bytes, { weight: String(weight) });
     document.fonts.add(await face.load());
@@ -62,7 +62,7 @@ function read(el) {
   }
   const texts = document.createTreeWalker(el, NodeFilter.SHOW_TEXT), range = document.createRange();
   while (texts.nextNode()) {
-    const node = texts.currentNode, s = getComputedStyle(node.parentElement), size = parseFloat(s.fontSize), weight = Number(s.fontWeight) >= 700 ? 700 : Number(s.fontWeight) >= 600 ? 600 : 400, right = /right|end/.test(s.textAlign);
+    const node = texts.currentNode, s = getComputedStyle(node.parentElement), size = parseFloat(s.fontSize), weight = Number(s.fontWeight) >= 600 ? 700 : 400, right = /right|end/.test(s.textAlign);
     pen.font = weight + ' ' + size + 'px ' + FAMILY;
     const lines = []; let at = 0;
     for (const ch of node.data) { // where the browser put each letter tells where its lines break
