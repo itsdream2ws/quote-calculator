@@ -1,6 +1,6 @@
 // The invoice as a page: PDF or PNG.
-import { esc, br, money, fmtDate, isLogo } from './shared.js?v=35';
-import { toPaise } from '../supabase/functions/invoice-pay/fees.js?v=35';
+import { esc, br, money, fmtDate, isLogo } from './shared.js?v=36';
+import { toPaise } from '../supabase/functions/invoice-pay/fees.js?v=36';
 
 // Under an item that has its own discount. The item's amount already has it taken off.
 export const offText = (l, currency) => 'Discount' + (l.discountPercent ? ' ' + l.discountPercent + '%' : '') + ': −' + money(toPaise(l.discount), currency);

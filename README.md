@@ -158,7 +158,7 @@ Plain HTML, CSS and JavaScript with no build step and no server.
 | `config.js` | Supabase project URL, publishable key and the agent email domain |
 | `supabase/schema.sql` | Tables, row level security and the `supplier_lines` view (already applied to the live project) |
 | `build.py` | Makes the two single-file pages |
-| `vendor/` | jsPDF 2.5.1, html2canvas 1.4.1, supabase-js 2.119.0 (all MIT, licences alongside) |
+| `vendor/` | jsPDF 2.5.1, html2canvas 1.4.1, supabase-js 2.119.0 (all MIT), the invoice font Arimo (OFL) as `invoice-*.ttf`, licences alongside |
 
 - Hosting: GitHub Pages serves the repository root from `main` (`.nojekyll` turns off Jekyll processing). Login is email + password only, with no email links or redirects, so Supabase's Site URL setting doesn't matter.
 - Run locally: open `quotes.html` directly, or serve the folder with any static server.
