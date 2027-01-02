@@ -1,6 +1,6 @@
 // The invoice as a page: PDF or PNG.
-import { esc, br, money, fmtDate, isLogo } from './shared.js?v=29';
-import { toPaise } from '../supabase/functions/invoice-pay/fees.js?v=29';
+import { esc, br, money, fmtDate, isLogo } from './shared.js?v=30';
+import { toPaise } from '../supabase/functions/invoice-pay/fees.js?v=30';
 
 // Under an item that has its own discount. The item's amount already has it taken off.
 export const offText = (l, currency) => 'Discount' + (l.discountPercent ? ' ' + l.discountPercent + '%' : '') + ': −' + money(toPaise(l.discount), currency);
@@ -15,7 +15,7 @@ function html(v, { logo, payUrl, paid, bank }) {
     '<div class="d-meta"><h2>' + esc(d.title || 'INVOICE') + '</h2><p>' + esc(v.invoice_number) + '<br>' + esc(fmtDate(d.date)) + (d.dueDate && !paid ? '<br><b>Due ' + esc(fmtDate(d.dueDate)) + '</b>' : '') + '</p>' + (v.voided_at ? '<strong>CANCELLED</strong>' : paid ? '<strong class="ok">PAID</strong><p>' + money(paid.amount, d.currency) + '<br>on ' + esc(fmtDate(paid.at)) + '</p>' : '') + '</div></div>' +
     '<div class="d-block"><b>Bill to</b><p><strong>' + esc(v.client_name) + '</strong>' + (contact ? '<br>' + br(contact) : '') + '</p></div>' +
     '<table class="d-items"><thead><tr><th>Description</th><th>Qty</th><th>Price</th><th>Amount</th></tr></thead><tbody>' +
-    d.items.map((l) => '<tr class="keep"><td><strong>' + br(l.description) + '</strong>' + (l.note ? '<div class="d-off">' + br(l.note) + '</div>' : '') + (l.discount ? '<div class="d-off">' + esc(offText(l, d.currency)) + '</div>' : '') + '</td><td>' + esc(l.qty) + '</td><td>' + m(l.unitPrice) + '</td><td>' + m(l.amount) + '</td></tr>').join('') + '</tbody></table>' +
+    d.items.map((l) => '<tr class="keep"><td><span class="d-name">' + br(l.description) + '</span>' + (l.note ? '<div class="d-off">' + br(l.note) + '</div>' : '') + (l.discount ? '<div class="d-off">' + esc(offText(l, d.currency)) + '</div>' : '') + '</td><td>' + esc(l.qty) + '</td><td>' + m(l.unitPrice) + '</td><td>' + m(l.amount) + '</td></tr>').join('') + '</tbody></table>' +
     '<table class="d-sums keep">' + (d.discount || d.tax ? sum('Subtotal', m(d.subtotal)) : '') + (d.discount ? sum('Discount', '−' + m(d.discount)) : '') +
     (d.tax ? sum(esc(d.taxLabel || 'GST') + ' ' + esc(d.taxRate) + '%', m(d.tax)) : '') + sum('Total', m(d.total), 'grand') + '</table>' +
     (open && payUrl ? '<div class="d-block keep"><b>Pay by card or online</b><p><a data-pay>' + esc(payUrl) + '</a>' + (d.fee && d.fee.cover ? '' : '<br>A payment fee may be added. You see it before you pay.') + '</p></div>' : '') +
@@ -29,12 +29,12 @@ const V = new URL(import.meta.url).search;
 let ready = null;
 export const loadPdf = () => ready || (ready = (async () => {
   const script = new Promise((done, no) => { const s = document.createElement('script'); s.src = '../vendor/jspdf.umd.min.js'; s.onload = done; s.onerror = no; document.head.append(s); });
-  const fonts = await Promise.all(['regular', 'bold'].map(async (name) => {
+  const fonts = await Promise.all([['regular', 400], ['semibold', 600], ['bold', 700]].map(async ([name, weight]) => {
     const r = await fetch('../vendor/invoice-' + name + '.ttf' + V); if (!r.ok) throw new Error('font');
-    const bytes = await r.arrayBuffer(), face = new FontFace('Invoice', bytes, { weight: name === 'bold' ? '700' : '400' });
+    const bytes = await r.arrayBuffer(), face = new FontFace('Invoice', bytes, { weight: String(weight) });
     document.fonts.add(await face.load());
     let text = ''; const b = new Uint8Array(bytes); for (let i = 0; i < b.length; i += 8192) text += String.fromCharCode(...b.subarray(i, i + 8192));
-    return { name, text };
+    return { name, weight, text };
   }));
   await script; return fonts;
 })().catch(() => { ready = null; throw new Error('No connection. Check the internet and try again.'); }));
@@ -59,8 +59,8 @@ function read(el) {
   }
   const texts = document.createTreeWalker(el, NodeFilter.SHOW_TEXT), range = document.createRange();
   while (texts.nextNode()) {
-    const node = texts.currentNode, s = getComputedStyle(node.parentElement), size = parseFloat(s.fontSize), bold = Number(s.fontWeight) >= 600, right = /right|end/.test(s.textAlign);
-    pen.font = (bold ? '700 ' : '400 ') + size + 'px ' + FAMILY;
+    const node = texts.currentNode, s = getComputedStyle(node.parentElement), size = parseFloat(s.fontSize), weight = Number(s.fontWeight) >= 700 ? 700 : Number(s.fontWeight) >= 600 ? 600 : 400, right = /right|end/.test(s.textAlign);
+    pen.font = weight + ' ' + size + 'px ' + FAMILY;
     const lines = []; let at = 0;
     for (const ch of node.data) { // where the browser put each letter tells where its lines break
       range.setStart(node, at); range.setEnd(node, at += ch.length);
@@ -68,7 +68,7 @@ function read(el) {
       if (!r.width && !last && /\s/.test(ch)) continue; // Safari gives the first half of some Indian letters no width
       const p = place(r);
       if (last && (!r.width || Math.abs(p.y - last.y) < size / 2)) { last.text += ch; if (r.width) { const end = Math.max(last.x + last.w, p.x + p.w); last.x = Math.min(last.x, p.x); last.w = end - last.x; } }
-      else lines.push({ kind: 'text', ...p, text: ch, size, bold, right, color: s.color });
+      else lines.push({ kind: 'text', ...p, text: ch, size, weight, right, color: s.color });
     }
     const m = pen.measureText('x'), up = m.fontBoundingBoxAscent / (m.fontBoundingBoxAscent + m.fontBoundingBoxDescent);
     for (const l of lines) { l.text = l.text.replace(/\s+/g, ' ').trimEnd(); if (l.text) out.push({ ...l, base: l.y + l.h * up }); }
@@ -99,13 +99,13 @@ function drawPicture(items, W, H) {
   return new Promise((r) => c.toBlob(r, 'image/png'));
 }
 function writeLine(p, i, x, y) {
-  p.font = (i.bold ? '700 ' : '400 ') + i.size + 'px ' + FAMILY; if ('fontKerning' in p) p.fontKerning = 'none';
+  p.font = i.weight + ' ' + i.size + 'px ' + FAMILY; if ('fontKerning' in p) p.fontKerning = 'none';
   p.fillStyle = i.color; p.fillText(i.text, i.right ? x + i.w - p.measureText(i.text).width : x, y); // by its right edge, as browsers round letter widths differently
 }
 
 function drawPdf(items, fonts, W, pageH, { title, payUrl }) {
   const pdf = new window.jspdf.jsPDF({ unit: 'px', hotfixes: ['px_scaling'], format: [W, pageH], compress: true, putOnlyUsedFonts: true });
-  for (const f of fonts) { pdf.addFileToVFS(f.name + '.ttf', f.text); pdf.addFont(f.name + '.ttf', 'Invoice', f.name === 'bold' ? 'bold' : 'normal'); }
+  for (const f of fonts) { pdf.addFileToVFS(f.name + '.ttf', f.text); pdf.addFont(f.name + '.ttf', 'Invoice' + f.weight, 'normal'); }
   pdf.setProperties({ title });
   const pages = Math.floor((Math.max(...items.map((i) => i.y + i.h)) - 1) / pageH) + 1;
   for (let n = 1; n < pages; n++) pdf.addPage([W, pageH]);
@@ -115,7 +115,7 @@ function drawPdf(items, fonts, W, pageH, { title, payUrl }) {
     pdf.setPage(n + 1);
     if (i.kind === 'box') { pdf.setFillColor(...rgb(i.color)); pdf.rect(i.x, y, i.w, i.h, 'F'); continue; }
     if (i.kind === 'image') { pdf.addImage(picture(i.img.naturalWidth, i.img.naturalHeight, (p, w, h) => { p.fillStyle = '#fff'; p.fillRect(0, 0, w, h); p.drawImage(i.img, 0, 0, w, h); }, 1200), 'PNG', i.x, y, i.w, i.h, undefined, 'FAST'); continue; }
-    pdf.setFont('Invoice', i.bold ? 'bold' : 'normal');
+    pdf.setFont('Invoice' + i.weight, 'normal');
     const known = pdf.internal.getFont().metadata;
     if ([...i.text].every((ch) => known.characterToGlyph(ch.codePointAt(0)) > 0)) {
       pdf.setFontSize(i.size * 0.75); pdf.setTextColor(...rgb(i.color)); pdf.text(i.text, i.right ? i.x + i.w - pdf.getTextWidth(i.text) : i.x, i.base - n * pageH);
